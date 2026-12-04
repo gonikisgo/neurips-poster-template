@@ -21,59 +21,73 @@ const H = 12600
 const MODE = new URLSearchParams(window.location.search).get('bg')
 const BG_MODE: 'classic' | 'white' | 'color' | 'gray' = MODE === 'color' ? 'color' : MODE === 'white' ? 'white' : MODE === 'gray' ? 'gray' : 'classic'
 const CANVAS_PARAM = new URLSearchParams(window.location.search).get('canvas')
-const CANVAS = CANVAS_PARAM ? `#${CANVAS_PARAM}` : BG_MODE === 'classic' ? '#f9f5ea' : BG_MODE === 'white' ? '#f6f4ee' : '#e8d9a8'
-const BORDER = BG_MODE === 'gray' ? 34 : 18
+/* surfaces: poster background, gray cards, title card. ?surface=slate (default) | paper | cool | cream (the earlier warm beige set) */
+const SURFACES: Record<string, { canvas: string; card: string; title: string }> = {
+  paper: { canvas: '#f1eee7', card: '#faf9f6', title: '#fdfcf9' },
+  cool: { canvas: '#e8ecf1', card: '#ffffff', title: '#ffffff' },
+  slate: { canvas: '#dde3ea', card: '#f5f7fa', title: '#fbfcfd' },
+  cream: { canvas: '#f9f5ea', card: '#e3e0d7', title: '#f4efe6' },
+}
+const SURF = SURFACES[new URLSearchParams(window.location.search).get('surface') ?? 'slate'] ?? SURFACES.slate
+const CANVAS = CANVAS_PARAM ? `#${CANVAS_PARAM}` : BG_MODE === 'classic' ? SURF.canvas : BG_MODE === 'white' ? '#f6f4ee' : '#e8d9a8'
+/* style: comic (default) = hard ink shadows, thick borders, Bangers; ?style=plain = no comic styling (soft shadows, thinner borders, Plex Sans display type, no dots) */
+const PLAIN = new URLSearchParams(window.location.search).get('style') === 'plain'
+const CARD_SHADOW = '20px 20px 0 rgba(20,20,20,0.55)' // comic hard shadow, offset and opacity toned down
+const SOFT_SHADOW = '0 8px 28px rgba(20,20,20,0.14), 0 2px 6px rgba(20,20,20,0.08)'
+const BORDER = BG_MODE === 'gray' ? 34 : PLAIN ? 10 : 32 // card outline = the gray bbox (no drop shadow)
 const TITLE_SCALE = 1.08 // whole title card (box + text) scaled up around its centre
-const TITLE = { x: W / 2, y: 30 + (5000 * TITLE_SCALE) / 2 } // centre: the scaled card box starts at y=30
+const TITLE = { x: W / 2 + 32, y: 150 + (4875 * TITLE_SCALE) / 2 } // 4875 = BOX_H (declared below) // centre: the scaled card box starts at y=150; +32 in x: equal gaps (~153 px) to card 1 and to cards 6 / 2
 
 /* Panel rectangles [x, y, w, h]. Top band: context story | task + attributes | title | link + numbers. Below: a loose, overlapping pile. */
 const R = {
   // top band: left stack (revised classes, examples), title in the middle, right: splits, distribution, link
-  C: [14000, 2730, 5556, 2650],
-  QR: [14000, 320, 5556, 2000],
-  B: [14830, 8230, 2200, 1816], // card 4, left of card 11 (between cards 9 and 11)
-  M2: [320, 320, 5560, 2100],
-  M6: [320, 2730, 5600, 2300], // revised classes + prior reannotations, fills the gap between M2 and A2
+  C: [14000, 2680, 5656, 2240], // ends ~100 px under N; the tangerine sticker hangs half out over the bottom edge
+  QR: [16320, 400, 3336, 2000], // narrow: card 6 sits left of it, right edge aligned with card 2
+  B: [14000, 400, 2200, 2000], // labels & boxes, top right, left of the link card (its old middle-group slot is empty for now)
+  M6: [240, 355, 5700, 4812], // card 1 (prior reannotations + class structure): top and bottom level with the title card's red frame (y 355..5167)
   // bottom band, under the title, full width, story left to right: 9 attributes -> 10 accuracy -> 12 tasks -> 13 derived -> 15 iterative -> 16 recommendations.
   // (sizes = base size x SCALE; card 6 sits under card 9, which may overlap it for now)
-  A2: [240, 5300, 5700, 4100],
-  M1: [320, 9600, 5700, 2800],
-  M3: [6153, 7240, 4200, 5160],
-  M5: [6153, 5700, 4200, 1300],
-  M8: [10463, 5600, 4200, 3120],
-  M7: [10463, 9000, 4300, 3300],
-  M9: [14990, 5700, 4700, 2220],
-  M10: [14960, 10430, 4600, 1300],
-  M11: [17140, 8230, 2550, 1816], // card 12, MLLM vs. trained annotators (split off card 11)
+  MA: [5240, 5580, 5700, 5290], // tag clears the title frame's bottom-left corner handle // card 3: middle column under the title, full size (5700 wide, ends 150 px left of card 8)
+  M1: [240, 5483, 4850, 2383], // top level with card 8 // card 4 (annotation pipeline): left column under card 1 (= 5700 x 2800 base x SCALE 0.851)
+  MR: [11090, 5483, 8610, 6800], // bottom level with cards 7 and 9 (y = 12283) // results on ReImageNet (tasks, accuracy, crops, derived benchmarks as blocks), right column
+  M9: [240, 8156, 4850, 2220], // card 5 (annotation is iterative): left column under card 4
+  M10: [240, 10666, 4850, 1140], // card 9 (takeaways): under card 5 (290 px card-to-card)
+  M11: [5240, 11233, 5700, 1050], // card 7 (MLLM vs. annotators): bottom of the middle column, under card 3, full size
 } as const satisfies Record<string, readonly [number, number, number, number]>
 type PanelId = keyof typeof R
 
 /* Extra rotation (deg) for the scattered pile */
-const ROT: Partial<Record<PanelId, number>> = {
-  M1: -1.2,
-  A2: 1.5,
-  M3: -1.2,
-  M5: -1.2,
-  M8: 1.2,
-  M7: -1.5,
-  M9: -1.2,
-  M10: 1.5,
-}
+const ROT: Partial<Record<PanelId, number>> = {} // cards are axis-parallel (no tilt)
 
 /* content scale per card: the card's R size is its base size x this (cards without an entry are drawn at 1) */
-const SCALE: Partial<Record<PanelId, number>> = {}
+const SCALE: Partial<Record<PanelId, number>> = { MR: 0.96, M1: 4850 / 5700 }
 
 const INK = '#141414'
-const RED = '#e0412f'
+const TAG = '#454950' // card and block title tags, corner handles: one colour for all cards (cool charcoal, softer than ink)
+/* palette per role. ?palette=comic (default: the original saturated set) | academic (navy / crimson / gold / forest) */
+type Pal = { context: string; method: string; results: string; takeaway: string; link: string; red: string; green: string; gold: string; sup: string; hilite: string; marker: string; mMinus: string; mPlus: string; tint: [string, string] }
+const PALETTES: Record<string, Pal> = {
+  // navy / crimson / gold / forest: the classic conference-poster set
+  academic: { context: '#1f3f7a', method: '#1f6b4a', results: '#a3253f', takeaway: '#5b3a82', link: '#1f5f80', red: '#b3263c', green: '#1f7a52', gold: '#d4a20f', sup: '#1f4fa0', hilite: '#f3dc87', marker: 'rgba(212,162,15,0.38)', mMinus: '#e3a3ad', mPlus: '#94cdb2', tint: ['rgba(31,122,82,0.30)', 'rgba(179,38,60,0.26)'] },
+  comic: { context: '#2f6fe0', method: '#2aa876', results: '#f08a24', takeaway: '#8a4fd8', link: '#14a3b8', red: '#e0412f', green: '#2aa876', gold: '#f4d85a', sup: '#2f6fe0', hilite: '#f4d85a', marker: 'rgba(244,216,90,0.65)', mMinus: '#f0a79d', mPlus: '#8fd6bd', tint: ['rgba(42,168,118,0.34)', 'rgba(224,65,47,0.30)'] },
+}
+const PAL_NAME = new URLSearchParams(window.location.search).get('palette') ?? 'comic'
+const P = PALETTES[PAL_NAME] ?? PALETTES.academic
+const CLASSIC = PAL_NAME !== 'comic' // canvas: no corner glows, fainter dots
+const RED = P.red
+const THREAD = RED // story threads: one colour (the title's annotation red)
+const GOLD = P.gold // MLLM family, label bars
+const HILITE = P.hilite // TL;DR box
+const MARKER = P.marker // marker-pen underline behind key phrases
 
 /* Role of a block in the story -> label prefix + colour */
 type Group = 'context' | 'method' | 'results' | 'takeaway' | 'link'
 const GROUP: Record<Group, { name: string; color: string }> = {
-  context: { name: 'Context', color: '#2f6fe0' },
-  method: { name: 'Method', color: '#2aa876' },
-  results: { name: 'Results', color: '#f08a24' },
-  takeaway: { name: 'Takeaway', color: '#8a4fd8' },
-  link: { name: 'Data', color: '#14a3b8' },
+  context: { name: 'Context', color: P.context },
+  method: { name: 'Method', color: P.method },
+  results: { name: 'Results', color: P.results },
+  takeaway: { name: 'Takeaway', color: P.takeaway },
+  link: { name: 'Data', color: P.link },
 }
 
 type Variant = 'gray' | 'flat' | 'yellow' | 'white' | 'dark'
@@ -97,7 +111,7 @@ const META: Record<
   }
 > = {
   B: {
-    n: 10,
+    n: 2,
     seed: 5,
     title: 'Labels & boxes',
     group: 'results',
@@ -105,35 +119,25 @@ const META: Record<
   },
   C: { n: 3, title: 'Image splits', group: 'method', variant: 'flat' },
   QR: { n: 'LINK', title: 'Dataset, tool & community', group: 'link', variant: 'white' },
-  A2: { n: 4, seed: 9, title: 'Attributes', group: 'method', variant: 'dark' },
+  MA: { n: 7, seed: 9, title: 'Before vs. after & attributes', group: 'results', variant: 'white' },
   M1: {
-    n: 5,
+    n: 4,
     seed: 7,
     title: 'Annotation pipeline',
     group: 'method',
     hint: 'Train annotators → class groups → per-image labels → verification',
   },
-  M2: { n: 1, seed: 4, title: 'What reannotation fixes', group: 'results', variant: 'dark' },
-  M3: { n: 7, seed: 10, title: 'Accuracy on ReGT', group: 'results', variant: 'white' },
-  M5: { n: 6, seed: 12, title: 'One benchmark, many tasks', group: 'results' },
-  M8: { n: 8, seed: 13, title: 'Recognition on object crops', group: 'results' },
-  M6: { n: 2, seed: 7, title: 'Class problems & multi-label images', group: 'method' },
-  M7: {
-    n: 9,
-    seed: 14,
-    title: 'Errors in derived benchmarks',
-    group: 'results',
-    variant: 'white',
-  },
+  MR: { n: 9, seed: 12, title: 'Results on ReImageNet', group: 'results', variant: 'white' },
+  M6: { n: 1, seed: 7, title: 'Why did we need (yet) another ImageNet Reannotation?', group: 'method' }, // one row: ~5060 px of the card's 5400
   M9: {
-    n: 11,
+    n: 5,
     seed: 15,
     title: 'Annotation is iterative',
     group: 'method',
-    variant: 'dark',
+    variant: 'white',
   },
-  M11: { n: 12, seed: 17, title: 'MLLM vs. annotators', group: 'method', variant: 'gray' },
-  M10: { n: 13, seed: 16, title: 'Recommendations', group: 'takeaway', variant: 'white' },
+  M11: { n: 8, seed: 17, title: 'MLLM vs. annotators', group: 'method', variant: 'gray' },
+  M10: { n: 6, seed: 16, title: 'Takeaways', group: 'takeaway', variant: 'white' },
 }
 
 const tiltFor = (n: number) => ({
@@ -163,24 +167,31 @@ function Index({ n }: { n: number | string }) {
   )
 }
 
+/* card title tag size: font px; the tag's height = font x 1.1 + 58 px vertical padding */
+const LABEL_FS = 150
+const LABEL_H = Math.round(LABEL_FS * 1.1) + 58
+/* gray bounding box drawn around every card (like the title card's red frame): BBOX_GAP outside the card's border, BBOX_W thick.
+   The tag sits on its top-left, the corner handles on its corners. */
+const BBOX_GAP = 0 // the bbox is the card's own stroke now
+const BBOX_W = 0
+const BBOX_OUT = BORDER + BBOX_GAP + BBOX_W // from the card's padding edge to the frame's outer edge
+
 /* Role + section name, on the top-left edge like a bbox label */
 function Label({ group, children, wrapW }: { group: Group; children: ReactNode; wrapW?: number }) {
   return (
     <div
       className={`absolute z-10 font-mono font-semibold text-white ${wrapW ? '' : 'whitespace-nowrap'}`}
       style={{
-        left: -BORDER,
-        // wrapping tag: anchored by its bottom edge (same place as the one-row tag's), so a second row grows upward
-        ...(wrapW ? { bottom: `calc(100% + ${BORDER}px)`, width: wrapW + 2 * BORDER } : { top: -190 - BORDER }),
-        background: GROUP[group].color,
+        left: -BBOX_OUT,
+        // sits on the gray bbox's top edge; wrapping tag: anchored by its bottom edge, so a second row grows upward
+        ...(wrapW ? { bottom: `calc(100% + ${BBOX_OUT}px)`, width: wrapW + 2 * BBOX_OUT } : { top: -LABEL_H - BBOX_OUT }),
+        background: TAG, // all card tags one colour (no role colouring)
         padding: '32px 97px 26px 76px',
-        fontSize: 119, // = the title card's box tag (110px) as drawn at TITLE_SCALE
+        fontSize: LABEL_FS,
         letterSpacing: 4,
         lineHeight: 1.1,
       }}
     >
-      <span className="opacity-80">{GROUP[group].name}</span>
-      <span className="opacity-60"> · </span>
       {children}
     </div>
   )
@@ -189,7 +200,7 @@ function Label({ group, children, wrapW }: { group: Group; children: ReactNode; 
 /* Bounding-box corner handle (the block itself is the annotated object) */
 function Corner({ color, x, y }: { color: string; x: 'l' | 'r'; y: 't' | 'b' }) {
   const hs = 76
-  const off = -BORDER - hs / 2
+  const off = -(BBOX_OUT - BBOX_W / 2) - hs / 2 // centred on the gray bbox's corner
   return (
     <div
       className="absolute z-30"
@@ -237,18 +248,18 @@ const TINT: Record<Group, string> = {
 const hatch = (a: string, _b: string) => a
 
 function cardBg(group: Group, variant: Variant): string {
-  if (variant === 'flat') return '#e0ddd3' // same gray as the hatched cards, without the stripes
+  if (variant === 'flat') return SURF.card // same as the gray cards
   if (BG_MODE === 'classic') {
     if (variant === 'white') return '#ffffff'
-    if (variant === 'yellow') return '#f4d85a'
-    return variant === 'dark' ? hatch('#2c2a28', '#262422') : hatch('#e3e0d7', '#dcd9cf')
+    if (variant === 'yellow') return HILITE
+    return variant === 'dark' ? hatch('#2c2a28', '#262422') : hatch(SURF.card, SURF.card)
   }
   if (BG_MODE === 'gray') {
     if (variant === 'white' || variant === 'yellow') return '#ffffff'
     return variant === 'dark' ? hatch('#a9a498', '#a09b8f') : hatch('#dcd8cc', '#d4d0c3')
   }
   if (variant === 'white') return '#ffffff'
-  if (variant === 'yellow') return BG_MODE === 'color' ? '#ffffff' : '#f4d85a'
+  if (variant === 'yellow') return BG_MODE === 'color' ? '#ffffff' : HILITE
   // 'dark' = figure / image slot: full role colour so it reads as the "picture" of the block
   if (variant === 'dark') return hatch(GROUP[group].color, `color-mix(in srgb, ${GROUP[group].color} 90%, black)`)
   // white canvas: catchy role-tinted cards. coloured canvas: clean paper cards.
@@ -258,6 +269,26 @@ function cardBg(group: Group, variant: Variant): string {
 /* QR code: transparent vector modules, tinted with `color` through a mask, so no background box is drawn.
    The logo sits over the cleared centre. */
 const asset = (name: string) => `${import.meta.env.BASE_URL}assets/${name}`
+
+/* ReImageNet wordmark: "Re" bold + "ImageNet" medium (never one weight on the whole name) */
+const RIN_W = [700, 500]
+function RIN({ svg }: { svg?: boolean }) {
+  if (svg)
+    return (
+      <>
+        <tspan fontWeight={RIN_W[0]}>Re</tspan>
+        <tspan fontWeight={RIN_W[1]}>ImageNet</tspan>
+      </>
+    )
+  return (
+    <span className="whitespace-nowrap">
+      <span style={{ fontWeight: RIN_W[0] }}>Re</span>
+      <span style={{ fontWeight: RIN_W[1] }}>ImageNet</span>
+    </span>
+  )
+}
+/* plain strings (card titles, chip names): swap every "ReImageNet" for the wordmark */
+const rin = (t: string): ReactNode => (t.includes('ReImageNet') ? t.split(/(ReImageNet)/).map((x, i) => (i % 2 ? <RIN key={i} /> : x)) : t)
 
 function QrCode({ qr, logo, size, color = INK }: { qr: string; logo: string; size: number; color?: string }) {
   const mask = `url(${asset(qr)})`
@@ -285,65 +316,53 @@ const LINK_ITEMS: { name: string; text?: string; logo?: string; note?: ReactNode
   {
     name: 'Annotation forum',
     text: 'discuss & add your annotations',
-    note: <>No dataset is ever perfect, so ours is not static:<br />community feedback keeps it growing.</>,
+    note: <>No dataset is ever perfect, so ours is not static: community feedback keeps it growing.</>,
   },
   { name: 'Project page' },
   { name: 'Dataset', logo: 'logo-hf.png' },
-  { name: 'Try it yourself', text: 'annotate a few images' },
+  { name: 'Try it yourself', text: 'annotate a few images yourself' },
 ]
 
 function LinkCard() {
+  // narrow card (shares the top-right slot with card 6): QR + list side by side, the URL across the bottom
   return (
-    <div className="absolute inset-0 flex items-start" style={{ padding: '170px 160px 60px', gap: 130 }}>
-      <QrCode qr="qr-vrg.svg" logo="logo-vrg.png" size={1600} />
-      <div className="flex min-w-0 flex-1 flex-col" style={{ gap: 44, height: 1600 }}>
-        <div className="font-body font-bold text-ink" style={{ fontSize: 240, lineHeight: 0.9, marginBottom: 70 }}>
-          Scan to join in
-        </div>
-        <div className="flex flex-col" style={{ gap: 28 }}>
+    <div className="absolute inset-0 flex flex-col" style={{ padding: '170px 120px 100px', gap: 80 }}>
+      <div className="flex items-start" style={{ gap: 100 }}>
+        <QrCode qr="qr-vrg.svg" logo="logo-vrg.png" size={1250} />
+        <div className="flex min-w-0 flex-1 flex-col" style={{ gap: 40 }}>
           {LINK_ITEMS.map(({ name, text, logo, note }) => (
-            <div key={name}>
-              <div className="flex items-center font-body font-semibold text-ink" style={{ fontSize: 120, lineHeight: 1.15 }}>
-                <span className="font-mono font-bold" style={{ marginRight: 36 }}>
-                  –
-                </span>
-                <span
-                  className="inline-flex items-center font-mono font-bold uppercase text-white"
-                  style={{
-                    background: GROUP.link.color,
-                    padding: '8px 36px 4px',
-                    marginRight: 40,
-                    fontSize: 100,
-                    letterSpacing: 4,
-                    gap: 30,
-                  }}
-                >
-                  {name}
-                  {/* logo lives inside the highlighted block */}
-                  {logo && <img src={asset(logo)} alt="" style={{ height: 120, width: 'auto', marginTop: -6 }} />}
-                </span>
-                {text}
-              </div>
-              {note && (
-                <div className="font-body font-semibold text-ink" style={{ fontSize: 120, lineHeight: 1.15, marginLeft: 136, marginTop: 14 }}>
-                  {note}
-                </div>
-              )}
+            <div key={name} className="flex flex-col items-start font-body font-semibold text-ink" style={{ fontSize: 100, lineHeight: 1.15, gap: 10 }}>
+              <span
+                className="inline-flex items-center font-mono font-bold uppercase text-white"
+                style={{
+                  background: GROUP.link.color,
+                  padding: '8px 36px 4px',
+                  fontSize: 112,
+                  letterSpacing: 4,
+                  gap: 30,
+                }}
+              >
+                {name}
+                {/* logo lives inside the highlighted block */}
+                {logo && <img src={asset(logo)} alt="" style={{ height: 120, width: 'auto', marginTop: -6 }} />}
+              </span>
+              {text && <div>{text}</div>}
+              {note && <div>{note}</div>}
             </div>
           ))}
         </div>
-        <div
-          className="font-mono font-semibold text-ink"
-          style={{
-            fontSize: 120,
-            lineHeight: 0.8,
-            marginTop: 'auto',
-            whiteSpace: 'nowrap',
-            letterSpacing: '-0.01em',
-          }}
-        >
-          klarajanouskova.github.io/ImageNet
-        </div>
+      </div>
+      <div
+        className="font-mono font-semibold text-ink"
+        style={{
+          fontSize: 120,
+          lineHeight: 0.8,
+          marginTop: 60, // a bit below the QR row
+          whiteSpace: 'nowrap',
+          letterSpacing: '-0.01em',
+        }}
+      >
+        klarajanouskova.github.io/ImageNet
       </div>
     </div>
   )
@@ -410,7 +429,7 @@ function AttrCell({ name, color, src, text, pos = 'center', stat }: { name: stri
       <AttrNote name={name} color={color} text={text} />
       {/* pushed to the cell's bottom, so the tiles of all four cells sit on one row whatever the description's length */}
       {stat !== undefined && (
-        <div style={{ marginTop: 'auto', paddingTop: 110 }}>
+        <div style={{ marginTop: 'auto', paddingTop: 90 }}>
           <AttrStats g={stat} />
         </div>
       )}
@@ -594,17 +613,17 @@ function PipelineCard() {
 }
 
 /* ---------- Image splits (the paper's Fig. 4 as a left-to-right tree) ---------- */
-const TREE = { w: 5180, row: 300, gap: 36 }
+const TREE = { w: 5390, row: 320, gap: 40 }
 const N_DROP = 60 // N sits lower than the M row grid: extra air below M
-const N_EXTRA = 180 // N is taller than a row: room for the QR code beside it
+const N_EXTRA = 140 // N is taller than a row: air around its two text lines
 const TREE_H = 5 * TREE.row + 4 * TREE.gap + N_DROP + N_EXTRA
 const rowY = (r: number) => r * (TREE.row + TREE.gap)
-const COL = { a: { x: 0, w: 760 }, b: { x: 840, w: 1250 }, c: { x: 2180, w: 3000 } }
+const COL = { a: { x: 0, w: 240 }, b: { x: 355, w: 1530 }, c: { x: 2000, w: 3390 } } // 115 px gaps: room for the tree's edges // a = the rotated A bar
 // semi-transparent tints (as in the paper): poster green = Method role colour, poster red = RED
 const TONE = {
   grey: 'rgba(255,255,255,0.6)',
-  green: 'rgba(42,168,118,0.34)',
-  red: 'rgba(224,65,47,0.30)',
+  green: P.tint[0],
+  red: P.tint[1],
 }
 
 type TreeNode = {
@@ -621,8 +640,8 @@ const TREE_NODES: TreeNode[] = [
   {
     key: 'A',
     col: 'a',
-    y: TREE_H / 2 - 150,
-    h: 300,
+    y: 0, // full-height bar, text rotated: takes little width
+    h: TREE_H,
     tone: 'grey',
     code: 'A',
     pct: '100%',
@@ -636,7 +655,7 @@ const TREE_NODES: TreeNode[] = [
     tone: 'grey',
     code: 'S',
     pct: '64.1%',
-    desc: 'single ReGT label',
+    desc: 'single label',
   },
   {
     key: 'N',
@@ -646,7 +665,7 @@ const TREE_NODES: TreeNode[] = [
     tone: 'grey',
     code: 'N',
     pct: '4.0%',
-    desc: 'no ImageNet-1k object',
+    desc: 'no ImageNet object',
   },
   {
     key: 'M',
@@ -656,7 +675,7 @@ const TREE_NODES: TreeNode[] = [
     tone: 'grey',
     code: 'M',
     pct: '31.9%',
-    desc: 'multiple ReGT labels',
+    desc: 'multiple labels',
   },
   {
     key: 'S+',
@@ -666,7 +685,7 @@ const TREE_NODES: TreeNode[] = [
     tone: 'green',
     code: 'S+',
     pct: '58.4%',
-    desc: 'ImGT label is the ReGT label',
+    desc: 'original label = ReImageNet label',
   },
   {
     key: 'S−',
@@ -676,7 +695,7 @@ const TREE_NODES: TreeNode[] = [
     tone: 'red',
     code: 'S−',
     pct: '5.6%',
-    desc: 'ImGT label is not the ReGT label',
+    desc: 'original label ≠ ReImageNet label',
   },
   {
     key: 'M+',
@@ -686,7 +705,7 @@ const TREE_NODES: TreeNode[] = [
     tone: 'green',
     code: 'M+',
     pct: '29.4%',
-    desc: 'ImGT label is among the ReGT labels',
+    desc: 'original label ∈ ReImageNet labels',
   },
   {
     key: 'M−',
@@ -696,7 +715,7 @@ const TREE_NODES: TreeNode[] = [
     tone: 'red',
     code: 'M−',
     pct: '2.5%',
-    desc: 'ImGT label is not among the ReGT labels',
+    desc: 'original label ∉ ReImageNet labels',
   },
 ]
 const nodeByKey = (k: string) => TREE_NODES.find((n) => n.key === k)!
@@ -710,28 +729,8 @@ const TREE_EDGES: [string, string][] = [
   ['M', 'M−'],
 ]
 
-/* what the two label sets are: close to the top, so the story can point back to it */
-function GtDefs() {
-  return (
-    <div className="absolute flex flex-col" style={{ left: 100, top: 40, gap: 6 }}>
-      {(
-        [
-          ['ReGT', 'Our ReImageNet annotations'],
-          ['ImGT', 'original single-label ground truth'],
-        ] as ['ReGT' | 'ImGT', string][]
-      ).map(([k, t]) => (
-        <div key={k} className="flex items-center" style={{ gap: 26 }}>
-          <span className="font-mono font-bold text-ink" style={{ fontSize: 120, letterSpacing: 2, lineHeight: 1.1 }}>
-            {k}:
-          </span>
-          <div className="whitespace-nowrap font-body font-semibold text-ink" style={{ fontSize: 120, lineHeight: 1.08 }}>
-            {t}
-          </div>
-        </div>
-      ))}
-    </div>
-  )
-}
+/* visible names of the two label sets (identifiers stay ImGT / ReGT in code) */
+const GT_NAME = { ImGT: 'original label', ReGT: 'ReImageNet' } as const
 
 function SplitsTree() {
   const edge = ([pk, ck]: [string, string]) => {
@@ -745,7 +744,7 @@ function SplitsTree() {
     return `M ${x1} ${y1} H ${mid} V ${y2} H ${x2}`
   }
   return (
-    <div className="absolute" style={{ left: 100, top: 400, width: TREE.w, height: TREE_H }}>
+    <div className="absolute" style={{ left: 100, top: 180, width: TREE.w, height: TREE_H }}>
       <svg className="absolute inset-0" width={TREE.w} height={TREE_H} style={{ overflow: 'visible' }}>
         {TREE_EDGES.map((e) => (
           <path key={e.join()} d={edge(e)} fill="none" stroke={INK} strokeWidth={10} />
@@ -762,54 +761,75 @@ function SplitsTree() {
             height: n.h,
             background: TONE[n.tone],
             border: `10px solid ${INK}`,
-            padding: '0 34px',
+            padding: n.col === 'a' ? 0 : n.col === 'b' ? '0 24px' : '0 34px',
             boxSizing: 'border-box',
           }}
         >
-          <div className="flex items-baseline whitespace-nowrap" style={{ gap: 26, lineHeight: 1 }}>
-            <span className="font-mono font-bold text-ink" style={{ fontSize: 92 }}>
-              {n.code}
-            </span>
-            <span className="font-body font-bold text-ink" style={{ fontSize: 100 }}>
-              {n.pct}
-            </span>
-          </div>
-          <div className="font-body font-semibold text-ink" style={{ fontSize: 120, lineHeight: 1.1, marginTop: 14 }}>
-            {n.desc}
-          </div>
+          {n.col === 'a' ? (
+            // A: one line, rotated to read bottom-to-top
+            <div className="flex items-baseline justify-center whitespace-nowrap self-center" style={{ gap: 30, lineHeight: 1, writingMode: 'vertical-rl', transform: 'rotate(180deg)' }}>
+              <span className="font-mono font-bold text-ink" style={{ fontSize: 142 }}>{n.code}</span>
+              <span className="font-body font-bold text-ink" style={{ fontSize: 158 }}>{n.pct}</span>
+              <span className="font-body font-semibold text-ink" style={{ fontSize: 158 }}>{n.desc}</span>
+            </div>
+          ) : n.col === 'c' ? (
+            // leaves: code, % and description in one row
+            <div className="flex items-baseline whitespace-nowrap" style={{ gap: 30, lineHeight: 1 }}>
+              <span className="font-mono font-bold text-ink" style={{ fontSize: 142 }}>{n.code}</span>
+              {/* fixed-width % (= widest, "58.4%"): the descriptions of all four leaves start on one vertical line */}
+              <span className="font-body font-bold text-ink" style={{ fontSize: 158, display: 'inline-block', width: 490 }}>{n.pct}</span>
+              <span className="font-body font-semibold text-ink" style={{ fontSize: 158, marginLeft: 10 }}>
+                {/* ∈ / ∉ are not in Plex Sans: set them in Noto Sans Math; "ReImageNet" in bold */}
+                {n.desc.split(/([∈∉]|ReImageNet)/).map((t, i) =>
+                  i % 2 === 0 ? t : t === 'ReImageNet' ? <RIN key={i} /> : <span key={i} style={{ fontFamily: "'Noto Sans Math', serif", fontWeight: 400 }}>{t}</span>,
+                )}
+              </span>
+            </div>
+          ) : (
+            <>
+              <div className="flex items-baseline whitespace-nowrap" style={{ gap: 30, lineHeight: 1 }}>
+                <span className="font-mono font-bold text-ink" style={{ fontSize: 142 }}>{n.code}</span>
+                <span className="font-body font-bold text-ink" style={{ fontSize: 158 }}>{n.pct}</span>
+              </div>
+              <div className="font-body font-semibold text-ink whitespace-nowrap" style={{ fontSize: 158, lineHeight: 1.1, marginTop: 4 }}>
+                {n.desc}
+              </div>
+            </>
+          )}
         </div>
       ))}
-      {/* N: a separate effort on these images (OOD), QR to the colleagues' work, on a sticky note */}
+      {/* N: a separate effort on these images (OOD), on a tall sticky note: catchy headline, the tangerines (no ImageNet-1k class, only "orange"), QR to the OOD study */}
       <div
-        className="absolute flex items-center justify-center"
+        className="absolute flex items-center"
         style={{
-          left: COL.b.x + COL.b.w - 70, // overlaps N's right edge: the note is stuck onto the block
-          top: rowY(4) + N_DROP + 11, // top edge as before (clear of the M- row); the note grows downward into the room above the legend
-          width: 2700,
-          height: 570,
-          gap: 110,
-          padding: '0 0 0 70px', // the note's first 70 px lie on top of N: centre in the visible part
+          left: COL.b.x + COL.b.w + 20, // just right of N (N's text stays uncovered); the tape bridges onto N
+          top: rowY(4) + N_DROP - 30, // starts just above N (clear of the M- row) and grows down to the card bottom
+          width: 3340, // image + text + QR, without slack between the text and the QR
+          height: 800,
+          gap: 80,
+          padding: '50px 60px',
           boxSizing: 'border-box',
           background: 'linear-gradient(180deg, #fffefa 0%, #f6f2e8 100%)',
           boxShadow: '14px 22px 34px rgba(20,20,20,0.32), 0 0 0 2px rgba(20,20,20,0.08)',
-          transform: 'rotate(1.8deg)',
+          // no tilt: every box on the poster is axis-parallel
         }}
       >
         {/* tape */}
         <div className="absolute" style={{ left: -70, top: 40, width: 260, height: 70, background: 'rgba(214,206,186,0.8)', boxShadow: '0 2px 6px rgba(20,20,20,0.18)', transform: 'rotate(-38deg)' }} />
-        <img src={asset('qr-n.png')} alt="QR code: OOD study" className="block shrink-0" style={{ width: 500, height: 500 }} />
-        <div className="font-body font-semibold text-ink" style={{ fontSize: 120, lineHeight: 1.12 }}>
-          Studied separately as OODs
+        {/* the example OOD image, uncropped (4:3) */}
+        <img src={asset('ood-example.jpeg')} alt="Two tangerines: no ImageNet-1k class" className="block shrink-0" style={{ width: 933, height: 700, objectFit: 'cover' }} />
+        {/* catchy headline + pointer to the QR */}
+        <div className="flex flex-col" style={{ gap: 60, flex: 1 }}>
+          <div className="font-display italic whitespace-nowrap text-ink" style={{ fontSize: 170, lineHeight: 0.95 }}>
+            CLOSE… BUT
+            <br />
+            NOT AN ORANGE
+          </div>
+          <div className="font-body font-semibold text-ink whitespace-nowrap" style={{ fontSize: 115, lineHeight: 1.15 }}>
+            No class fits? OOD study →
+          </div>
         </div>
-      </div>
-      {/* legend: what + / - mean */}
-      <div className="absolute flex items-center whitespace-nowrap font-body font-semibold text-ink" style={{ left: 0, top: TREE_H + 160, gap: 110, fontSize: 120 }}>
-        <span className="flex items-center" style={{ gap: 24 }}>
-          <span style={{ width: 100, height: 100, background: TONE.green, border: `10px solid ${INK}` }} />+ ImGT label agrees with ReGT
-        </span>
-        <span className="flex items-center" style={{ gap: 24 }}>
-          <span style={{ width: 100, height: 100, background: TONE.red, border: `10px solid ${INK}` }} />− disagrees
-        </span>
+        <img src={asset('qr-n.png')} alt="QR code: OOD study" className="block shrink-0" style={{ width: 700, height: 700 }} />
       </div>
     </div>
   )
@@ -829,11 +849,11 @@ const DIST = {
 function DistBars() {
   // sized for the top-band card (2200 x 1816): rides up-left inside the card — clear of the right border and the bottom edge (legend lives inside the plot)
   const W0 = 2020,
-    H0 = 1686
+    H0 = 1870 // card is 2000 tall: same height as the link card next to it
   const PL = 250,
     PT = 200,
     PR = 40,
-    PB = 300
+    PB = 330
   const pw = W0 - PL - PR,
     ph = H0 - PT - PB
   const XMAX = 27
@@ -846,8 +866,8 @@ function DistBars() {
       <svg width={W0} height={H0} style={{ overflow: 'visible' }}>
         <defs>
           <pattern id="db-hatch" width="34" height="34" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-            <rect width="34" height="34" fill="rgba(224,65,47,0.15)" />
-            <rect width="18" height="34" fill="rgba(224,65,47,0.72)" />
+            <rect width="34" height="34" fill={RED} fillOpacity={0.15} />
+            <rect width="18" height="34" fill={RED} fillOpacity={0.72} />
           </pattern>
         </defs>
 
@@ -861,7 +881,7 @@ function DistBars() {
 
         {/* series: boxes hatched behind, labels solid yellow in front (bins 1-5 exact, tails from the paper's plots) */}
         {bars(DIST.boxes, 'url(#db-hatch)')}
-        {bars(DIST.labels, '#f4d85a')}
+        {bars(DIST.labels, GOLD)}
 
         {/* axes */}
         <line x1={PL} y1={PT} x2={PL} y2={PT + ph} stroke={INK} strokeWidth={9} />
@@ -875,32 +895,33 @@ function DistBars() {
           ['1k', 3],
           ['10k', 4],
         ].map(([s, k]) => (
-          <text key={s as string} x={PL - 26} y={PT + ph - ((k as number) / LMAX) * ph} textAnchor="end" dominantBaseline="central" className="font-mono font-semibold" fill={INK} fontSize={80}>
+          <text key={s as string} x={PL - 26} y={PT + ph - ((k as number) / LMAX) * ph} textAnchor="end" dominantBaseline="central" className="font-mono font-semibold" fill={INK} fontSize={100}>
             {s}
           </text>
         ))}
 
         {/* x tick labels */}
         {[0, 4, 8, 12, 16, 20, 24, 26].map((v) => (
-          <text key={v} x={X(v)} y={PT + ph + 105} textAnchor="middle" className="font-mono" fill={INK} fontSize={80}>
+          <text key={v} x={X(v)} y={PT + ph + 125} textAnchor="middle" className="font-mono" fill={INK} fontSize={100}>
             {v}
           </text>
         ))}
 
         {/* legend: one row with the #10 chip, left of it */}
-        <g transform={`translate(${PL + pw - 1240},65)`}>
-          <rect width={90} height={90} fill="#f4d85a" stroke={INK} strokeWidth={8} />
-          <text x={125} y={46} dominantBaseline="central" className="font-mono font-semibold" fill={INK} fontSize={80} letterSpacing={2}>
+        <g transform={`translate(${PL + pw - 1440},55)`}>
+          {/* kept left of the #06 chip (top right of the card) */}
+          <rect width={110} height={110} fill={GOLD} stroke={INK} strokeWidth={8} />
+          <text x={145} y={56} dominantBaseline="central" className="font-mono font-semibold" fill={INK} fontSize={100} letterSpacing={2}>
             labels
           </text>
-          <rect x={520} width={90} height={90} fill="url(#db-hatch)" stroke={INK} strokeWidth={8} />
-          <text x={651} y={46} dominantBaseline="central" className="font-mono font-semibold" fill={INK} fontSize={80} letterSpacing={2}>
+          <rect x={640} width={110} height={110} fill="url(#db-hatch)" stroke={INK} strokeWidth={8} />
+          <text x={785} y={56} dominantBaseline="central" className="font-mono font-semibold" fill={INK} fontSize={100} letterSpacing={2}>
             boxes
           </text>
         </g>
 
         {/* footer: caption in the card's 120px body size */}
-        <text x={PL + pw / 2} y={H0 - 45} textAnchor="middle" className="font-mono" fill={INK} fontSize={120}>
+        <text x={PL + pw / 2} y={H0 - 40} textAnchor="middle" className="font-mono" fill={INK} fontSize={135}>
           images per count (log)
         </text>
       </svg>
@@ -914,12 +935,12 @@ function DistBars() {
    ===================================================================== */
 type Fam = 'mllm' | 'vlm' | 'sup'
 const FAM: Record<Fam, { name: string; color: string }> = {
-  mllm: { name: 'MLLMs', color: '#f4d85a' },
+  mllm: { name: 'MLLMs', color: GOLD },
   vlm: { name: 'VLMs', color: RED },
-  sup: { name: 'Supervised', color: '#2f6fe0' },
+  sup: { name: 'Supervised', color: P.sup },
 }
 const FAMS: Fam[] = ['mllm', 'vlm', 'sup']
-const GREEN = '#2aa876'
+const GREEN = P.green
 /* ink that follows the card: light on dark cards, reset to dark inside white chips/boxes */
 const INKV = 'var(--color-ink)'
 const ON_WHITE = { '--color-ink': '#141414' } as CSSProperties
@@ -1118,16 +1139,17 @@ function GtChip({ k, size = 50, plain = false }: { k: 'ImGT' | 'ReGT'; size?: nu
     <span
       className="inline-block shrink-0 whitespace-nowrap font-mono font-bold align-middle"
       style={{
-        background: ours ? GREEN : '#f4efe6',
+        // plain (cards 3 and 5): just the label text, no box
+        background: plain ? 'transparent' : ours ? GREEN : '#f4efe6',
         color: ours ? '#fff' : '#141414',
-        border: ours ? '6px solid transparent' : '6px solid #141414',
-        padding: '6px 22px 4px',
+        border: plain ? 'none' : ours ? '6px solid transparent' : '6px solid #141414',
+        padding: plain ? 0 : '6px 22px 4px',
         fontSize: size,
         letterSpacing: 2,
         lineHeight: 1.15,
       }}
     >
-      {k}
+      {rin(GT_NAME[k])}
     </span>
   )
 }
@@ -1160,43 +1182,6 @@ function Cls({ children }: { children: ReactNode }) {
     </span>
   )
 }
-
-const CLASS_RULES: [string, ReactNode][] = [
-  [
-    'subclass',
-    <>
-      label the most specific class: <Cls>bathtub</Cls>, not <Cls>tub</Cls>
-    </>,
-  ],
-  [
-    'part-of',
-    <>
-      label both: <Cls>space bar</Cls> and <Cls>computer keyboard</Cls>
-    </>,
-  ],
-  [
-    'synonyms',
-    <>
-      annotators pick either, the final labels hold both:
-      <br />
-      <Cls>laptop</Cls> = <Cls>notebook</Cls>, <Cls>swimsuit</Cls> = <Cls>maillot</Cls>
-    </>,
-  ],
-  [
-    'multi-label box',
-    <>
-      one box, several labels: a <Cls>cardigan</Cls> made of <Cls>wool</Cls>
-    </>,
-  ],
-  [
-    'misnamed',
-    <>
-      define by content, not name: <Cls>tiger cat</Cls> holds tabby cats, oncillas and tigers;
-      <br />
-      <Cls>ear, spike</Cls> is mostly corn
-    </>,
-  ],
-]
 
 /* the paper's Eq. 1, typeset (serif italic variables), then explained term by term */
 const MATH_FONT = "'IBM Plex Serif', 'STIX Two Text', 'Times New Roman', serif"
@@ -1313,7 +1298,7 @@ const SCORE_TERMS: [ReactNode, ReactNode][] = [
       the model’s top-1 prediction for image <i>i</i>
     </>,
   ],
-  [mathSym(<MV sub="i">L</MV>), <>the image’s ReGT labels (several on multilabel images)</>],
+  [mathSym(<MV sub="i">L</MV>), <>the image’s <RIN /> labels (several on multilabel images)</>],
   [
     mathSym(<span style={{ fontStyle: 'normal' }}>ℰ</span>),
     <>
@@ -1329,36 +1314,84 @@ const SCORE_TERMS: [ReactNode, ReactNode][] = [
     <>the labels plus every class equivalent to one of them</>,
   ],
   [mathSym(<MV sub="i">α</MV>), <>1 if the prediction is any of them: a multilabel image counts as correct for any of its labels</>],
-  [mathSym(<MV>I</MV>), <>the scored images: all except the 2,016 with no ImageNet-1k object (N), so 47,984 for ImGT and ReGT</>],
+  [mathSym(<MV>I</MV>), <>the scored images: all except the 2,016 with no ImageNet-1k object (N), so 47,984 for both the original label and <RIN /></>],
 ]
 
 const KICK_SENTENCE: CSSProperties = { textTransform: 'none', letterSpacing: 3, fontSize: 60 }
 
 /* the problems we met while annotating, one line each: rule + example */
 const CLASS_PROBLEMS: [string, ReactNode][] = [
-  ['subclass', <>label the most specific: <Cls>bathtub</Cls>, not <Cls>tub</Cls></>],
-  ['part-of', <>label both: <Cls>space bar</Cls> and <Cls>computer keyboard</Cls></>],
-  ['synonyms', <>keep both names: <Cls>laptop</Cls> = <Cls>notebook</Cls></>],
-  ['multi-label box', <>added midway: a <Cls>cardigan</Cls> made of <Cls>wool</Cls></>],
-  ['misnamed', <>class = its content: <Cls>tiger cat</Cls> holds tabby cats, oncillas, tigers</>],
+  ['subclass', <><Cls>bathtub</Cls> and <Cls>tub</Cls> (we label the most specific one)</>],
+  ['part-of', <><Cls>space bar</Cls> and <Cls>computer keyboard</Cls> (both labeled)</>],
+  ['synonyms', <><Cls>laptop</Cls> and <Cls>notebook</Cls></>],
+  ['multi-label box', <><Cls>cardigan</Cls> made of <Cls>wool</Cls></>],
+  ['misnamed', <>class name vs content:<br /><Cls>tiger cat</Cls> holds tabby cats, oncillas, tigers</>],
 ]
 
-function ClassesCard() {
+const ORANGE_CHIP = PAL_NAME === 'comic' ? '#e8821c' : P.results // partial: prior label corrections, made against unfixed classes
+
+/* what prior studies vs. ReImageNet fix: image labels (both) and the class structure (only us) */
+function ClassShiftTable() {
+  const COLP = 1180 // prior-studies mark column (wide: header and the chip right of its tick fit on one line)
+  const COLO = 850 // ReImageNet mark column
+  const mark = (ok: boolean, w: number) => (
+    <span className="shrink-0 text-center font-body font-bold" style={{ width: w, fontSize: 170, lineHeight: 1, color: ok ? GREEN : RED }}>
+      {ok ? '✓' : '✗'}
+    </span>
+  )
+  const chip = (k: string, strong = false) => (
+    <div
+      className="shrink-0 bg-white text-center font-mono font-bold text-ink"
+      style={{ ...ON_WHITE, width: 920, border: `${strong ? 14 : 10}px solid #141414`, padding: '14px 0 12px', fontSize: 96, lineHeight: 1.15 }}
+    >
+      {k}
+    </div>
+  )
   return (
-    <div className="absolute flex flex-col" style={{ left: 130, right: 130, top: 60, gap: 26 }}>
-      {/* alternating stripes keep the close rows apart */}
-      <div className="flex flex-col" style={{ marginLeft: -24, marginRight: -24 }}>
-        {CLASS_PROBLEMS.map(([k, t], i) => (
-          <div key={k} className="flex items-center" style={{ gap: 44, padding: '34px 24px', background: i % 2 === 0 ? 'rgba(255,255,255,0.55)' : 'transparent' }}>
-            <div
-              className="shrink-0 bg-white text-center font-mono font-bold text-ink"
-              style={{ ...ON_WHITE, width: 960, border: '10px solid #141414', padding: '14px 0 12px', fontSize: 96, lineHeight: 1.15 }}
-            >
-              {k}
-            </div>
-            <Prose style={{ fontSize: 120, lineHeight: 1.12 }}>{t}</Prose>
-          </div>
-        ))}
+    <div className="flex flex-col font-body font-semibold text-ink" style={{ fontSize: 120, lineHeight: 1.12 }}>
+      {/* one header row: the section title on the left, the two column heads on the right, a vertical rule between */}
+      <div className="flex items-center whitespace-nowrap" style={{ padding: '0 24px 22px', borderBottom: `10px solid ${INK}` }}>
+        <span className="flex-1 font-bold" style={{ fontSize: 140 }}>
+          class structure never resolved before
+        </span>
+        <span className="shrink-0 self-stretch" style={{ width: 8, background: INK, opacity: 0.35, marginRight: 20 }} />
+        <span className="shrink-0 text-center font-body font-bold" style={{ width: COLP - 28, fontSize: 150, opacity: 0.75 }}>
+          prior studies
+        </span>
+        <span className="shrink-0 text-center font-body font-bold" style={{ width: COLO, fontSize: 150 }}>
+          <RIN />
+        </span>
+      </div>
+      {CLASS_PROBLEMS.map(([k, t], i) => (
+        <div key={k} className="flex items-center" style={{ gap: 30, padding: '16px 24px', background: i % 2 === 0 ? 'rgba(255,255,255,0.55)' : 'transparent' }}>
+          {chip(k)}
+          {/* 118 px: the longest row (part-of) stays clear of the prior-studies column */}
+          <span className="min-w-0 flex-1 whitespace-nowrap" style={{ fontSize: 118, lineHeight: 1.12 }}>{t}</span>
+          {mark(false, COLP)}
+          {mark(true, COLO)}
+        </div>
+      ))}
+      {/* image labels rest on the class structure: prior studies corrected them against unfixed classes */}
+      <div className="flex items-center" style={{ gap: 44, padding: '26px 24px', marginTop: 10, background: 'rgba(255,255,255,0.55)', borderTop: `10px solid ${INK}` }}>
+        <span className="flex flex-1 items-baseline" style={{ gap: 30 }}>
+          <span className="font-bold" style={{ fontSize: 140 }}>
+            image labels
+          </span>
+          <span style={{ fontSize: 104, opacity: 0.65 }}>corrected against the class structure</span>
+        </span>
+        {/* the tick stays on the column's centre line (under the ✗s); the chip sits right of it */}
+        <span className="relative flex shrink-0 items-center justify-center" style={{ width: COLP }}>
+          <span className="font-body font-bold" style={{ fontSize: 170, lineHeight: 1, color: GREEN }}>
+            ✓
+          </span>
+          <span
+            className="absolute whitespace-nowrap text-center font-mono font-bold"
+            style={{ left: 'calc(50% + 80px)', color: ORANGE_CHIP, border: `8px solid ${ORANGE_CHIP}`, padding: '12px 22px 8px', fontSize: 74, lineHeight: 1.1 }}
+          >
+            on unfixed classes
+          </span>
+        </span>
+        {mark(true, COLO)}
       </div>
     </div>
   )
@@ -1403,8 +1436,8 @@ function AccDumbbell() {
         const b = rs[rs.length - 1].top + ROW - 8
         return (
           <g key={f}>
-            <rect x={0} y={t} width={100} height={b - t} fill={FAM[f].color} stroke="currentColor" strokeWidth={7} />
-            <text transform={`translate(50,${(t + b) / 2}) rotate(-90)`} textAnchor="middle" dominantBaseline="central" className="font-mono font-semibold" fill={f === 'mllm' ? INK : '#fff'} fontSize={64} letterSpacing={2}>
+            <rect x={0} y={t} width={120} height={b - t} fill={FAM[f].color} stroke="currentColor" strokeWidth={7} />
+            <text transform={`translate(60,${(t + b) / 2}) rotate(-90)`} textAnchor="middle" dominantBaseline="central" className="font-mono font-semibold" fill={f === 'mllm' ? INK : '#fff'} fontSize={80} letterSpacing={2}>
               {FAM[f].name}
             </text>
           </g>
@@ -1412,21 +1445,21 @@ function AccDumbbell() {
       })}
       {rows.map(({ m, cy }) => (
         <g key={m.name}>
-          <text x={146} y={cy} dominantBaseline="central" className="font-body font-semibold" fill="currentColor" fontSize={82}>
+          <text x={166} y={cy} dominantBaseline="central" className="font-body font-semibold" fill="currentColor" fontSize={92}>
             {m.name}
           </text>
           <line x1={X(m.imgt)} y1={cy} x2={X(m.regt)} y2={cy} stroke="currentColor" strokeWidth={40} />
           <line x1={X(m.imgt)} y1={cy} x2={X(m.regt)} y2={cy} stroke={FAM[m.fam].color} strokeWidth={24} />
           <circle cx={X(m.imgt)} cy={cy} r={30} fill="#fff" stroke="currentColor" strokeWidth={9} />
           <circle cx={X(m.regt)} cy={cy} r={36} fill={FAM[m.fam].color} stroke="currentColor" strokeWidth={9} />
-          <text x={X(m.regt) + 66} y={cy} dominantBaseline="central" className="font-mono font-semibold" fill="currentColor" fontSize={74}>
+          <text x={X(m.regt) + 66} y={cy} dominantBaseline="central" className="font-mono font-semibold" fill="currentColor" fontSize={96}>
             {signed(m.regt - m.imgt, 2)}
           </text>
         </g>
       ))}
       <line x1={PL - 30} y1={axisY} x2={PR + 30} y2={axisY} stroke="currentColor" strokeWidth={9} />
       {[70, 75, 80, 85, 90].map((v) => (
-        <text key={v} x={X(v)} y={axisY + 72} textAnchor="middle" className="font-mono" fill="currentColor" fontSize={72}>
+        <text key={v} x={X(v)} y={axisY + 72} textAnchor="middle" className="font-mono" fill="currentColor" fontSize={88}>
           {v}
         </text>
       ))}
@@ -1436,9 +1469,9 @@ function AccDumbbell() {
 
 function SubsetSlope() {
   const W0 = 3960 // = the card's inner width, so the gap between the two groups sits at the card's middle (x = 1980)
-  const XS = [730, 1530, 2430, 3230] // S+, S−, M+, M−
+  const XS = [640, 1580, 2380, 3320] // S+, S−, M+, M− (wider slopes)
   const PT = 150,
-    PB = 880,
+    PB = 1160, // taller: uses the free space at the bottom of the accuracy block
     D0 = 25,
     D1 = 100
   const Y = (v: number) => PB - ((v - D0) / (D1 - D0)) * (PB - PT)
@@ -1447,7 +1480,7 @@ function SubsetSlope() {
   const lab = [0, 1, 2, 3].map((k) =>
     dodge(
       data.map((d) => Y(d.v[k])),
-      80,
+      100,
     ),
   )
   const codes = ['S+', 'S−', 'M+', 'M−']
@@ -1485,7 +1518,7 @@ function SubsetSlope() {
         [0, 1, 2, 3].map((k) => (
           <g key={`${f}d${k}`}>
             <circle cx={XS[k]} cy={Y(v[k])} r={36} fill={FAM[f].color} stroke="currentColor" strokeWidth={10} />
-            <text x={k % 2 ? XS[k] + 68 : XS[k] - 68} y={lab[k][i]} textAnchor={k % 2 ? 'start' : 'end'} dominantBaseline="central" className="font-mono font-semibold" fill="currentColor" fontSize={68}>
+            <text x={k % 2 ? XS[k] + 68 : XS[k] - 68} y={lab[k][i]} textAnchor={k % 2 ? 'start' : 'end'} dominantBaseline="central" className="font-mono font-semibold" fill="currentColor" fontSize={88}>
               {v[k].toFixed(1)}
             </text>
           </g>
@@ -1571,23 +1604,23 @@ function AccuracyCard() {
         models less reliant on supervised ImageNet labels are more sensitive to label quality.
       </Prose>
       <FamLegend
-        size={80}
+        size={100}
         extra={
-          <span className="flex items-center" style={{ gap: 44 }}>
-            <span className="flex items-center" style={{ gap: 18 }}>
-              {ring('#fff', 80)} ImGT
+          <span className="flex items-center" style={{ gap: 54 }}>
+            <span className="flex items-center" style={{ gap: 20 }}>
+              {ring('#fff', 100)} original label
             </span>
-            <span className="flex items-center" style={{ gap: 18 }}>
-              {ring('#8a8781', 88)} ReGT
+            <span className="flex items-center" style={{ gap: 20 }}>
+              {ring('#8a8781', 110)} <RIN />
             </span>
           </span>
         }
       />
       <AccDumbbell />
-      <Prose style={{ fontSize: 120, marginTop: 50, marginBottom: 60 }}>
-        Where ImGT is wrong (<SubsetChip code="S−" size={96} />, <SubsetChip code="M−" size={96} />
-        ), all families drop to 30–47%.
-      </Prose>
+      {/* one line: sized to the block's inner width (max = the 120 px body size) */}
+      <FitLine target={3940} max={120} className="font-body font-semibold text-ink" style={{ lineHeight: 1.25, marginTop: 50, marginBottom: 60 }}>
+        Where the original label is wrong (<SubsetChip code="S−" size={96} />, <SubsetChip code="M−" size={96} />), all families drop to 30–47%.
+      </FitLine>
       <SubsetSlope />
       <FlipCallouts />
     </div>
@@ -1656,12 +1689,12 @@ function CropGlyph({ k, cx, y }: { k: number; cx: number; y: number }) {
       <rect {...{ x: A.x, y: A.y, width: A.w, height: A.h }} fill={fillA} stroke={INK} strokeWidth={k === 0 || k === 4 ? 4 : 8} />
       <rect {...{ x: B.x, y: B.y, width: B.w, height: B.h }} fill={fillB} stroke={INK} strokeWidth={k === 0 || k === 1 ? 4 : 8} />
       {k === 2 && (
-        <text x={W / 2} y={H + 6} textAnchor="middle" dominantBaseline="hanging" className="font-mono font-bold" fill="currentColor" fontSize={42}>
+        <text x={W / 2} y={H + 6} textAnchor="middle" dominantBaseline="hanging" className="font-mono font-bold" fill="currentColor" fontSize={58}>
           ≥1 right
         </text>
       )}
       {k === 4 && (
-        <text x={W / 2} y={H + 6} textAnchor="middle" dominantBaseline="hanging" className="font-mono font-bold" fill="currentColor" fontSize={42}>
+        <text x={W / 2} y={H + 6} textAnchor="middle" dominantBaseline="hanging" className="font-mono font-bold" fill="currentColor" fontSize={58}>
           1 per object
         </text>
       )}
@@ -1672,8 +1705,8 @@ function CropGlyph({ k, cx, y }: { k: number; cx: number; y: number }) {
 function CropLines() {
   const W0 = 3960
   const XS = [480, 1230, 1980, 2730, 3480] // middle column = middle of the card (inner width 3960)
-  const PT = 720,
-    PB = 1530,
+  const PT = 760,
+    PB = 1820, // taller plot: the block has room
     D0 = 55,
     D1 = 95
   const Y = (v: number) => PB - ((v - D0) / (D1 - D0)) * (PB - PT)
@@ -1684,25 +1717,25 @@ function CropLines() {
   }))
   const left = dodge(
     data.map((d) => Y(d.v[0])),
-    66,
+    86,
   )
   const right = dodge(
     data.map((d) => Y(d.v[4])),
-    66,
+    86,
   )
   const mid = dodge(
     data.map((d) => Y(d.v[3])),
-    66,
+    86,
   )
   return (
-    <svg className="text-ink" width={W0} height={H0} style={{ display: 'block', overflow: 'visible', marginTop: 90 }}>
+    <svg className="text-ink" width={W0} height={H0} style={{ display: 'block', overflow: 'visible', marginTop: 130 }}>
       {CROP_COLS.map((c, k) => (
         <g key={c.name}>
           <CropGlyph k={k} cx={XS[k]} y={0} />
-          <text x={XS[k]} y={455} textAnchor="middle" className="font-mono font-semibold" fill="currentColor" fontSize={84}>
+          <text x={XS[k]} y={495} textAnchor="middle" className="font-mono font-semibold" fill="currentColor" fontSize={104}>
             {c.name}
           </text>
-          <text x={XS[k]} y={535} textAnchor="middle" className="font-mono" fill="currentColor" fillOpacity={0.7} fontSize={62}>
+          <text x={XS[k]} y={590} textAnchor="middle" className="font-mono" fill="currentColor" fillOpacity={0.7} fontSize={80}>
             {c.n}
           </text>
           <line x1={XS[k]} y1={PT - 60} x2={XS[k]} y2={PB} stroke="currentColor" strokeOpacity={0.2} strokeWidth={7} />
@@ -1724,7 +1757,7 @@ function CropLines() {
         )
       })}
       {data.map(({ f, v }, i) => (
-        <g key={`l${f}`} className="font-mono font-semibold" fill="currentColor" fontSize={72}>
+        <g key={`l${f}`} className="font-mono font-semibold" fill="currentColor" fontSize={92}>
           <text x={XS[0] - 56} y={left[i]} textAnchor="end" dominantBaseline="central">
             {v[0].toFixed(1)}
           </text>
@@ -1735,7 +1768,7 @@ function CropLines() {
           {[1, 2].map((c) => {
             const top = data.reduce((best, d, j) => (d.v[c] > data[best].v[c] ? j : best), 0)
             return (
-              <text key={c} x={XS[c]} y={i === top ? Y(v[c]) - 66 : Y(v[c]) + 86} textAnchor="middle" dominantBaseline="central" stroke="#e3e0d7" strokeWidth={12} paintOrder="stroke">
+              <text key={c} x={XS[c]} y={i === top ? Y(v[c]) - 80 : Y(v[c]) + 104} textAnchor="middle" dominantBaseline="central" stroke={SURF.card} strokeWidth={12} paintOrder="stroke">
                 {v[c].toFixed(1)}
               </text>
             )
@@ -1749,17 +1782,13 @@ function CropLines() {
   )
 }
 
-const TASKS = ['classification', 'object crops', 'detection', 'localization', 'counting', 'explainability']
+const TASKS = ['multilabel classification', 'object crops', 'localization', 'explainability', 'counting', 'detection', 'finegrained error decomposition'] // the last one spans both columns (4th row)
 
 function TasksCard() {
   return (
     <div className="absolute flex flex-col" style={{ left: 120, right: 120, top: 70, gap: 24 }}>
       {/* text stays left of the #06 chip (top right) */}
       {/* first sentence on a single row: fitted to the width left of the chip (max = the 120px body size) */}
-      <FitLine target={3560} max={120} className="font-body font-semibold text-ink" style={{ lineHeight: 1.25 }}>
-        Classification stays the default, as in ImageNet, <span className="font-bold">now split per subset</span>.
-      </FitLine>
-      <Prose style={{ fontSize: 120, marginTop: 12, marginBottom: 20 }}>The boxes make many other tasks possible:</Prose>
       {/* comic-style task stickers: 2 x 3, hard shadow, slight tilts; */}
       <div className="grid" style={{ gridTemplateColumns: 'repeat(2, 1fr)', gap: 30, marginTop: 0, paddingRight: 14 }}>
         {TASKS.map((t, i) => (
@@ -1769,14 +1798,13 @@ function TasksCard() {
             style={{
               ...ON_WHITE,
               background: '#fff',
-              border: '12px solid #141414',
-              boxShadow: '14px 14px 0 #141414',
-              transform: `rotate(${[-1.2, 1, 0.8, -1, -0.8, 1.2][i]}deg)`,
+              border: `${PLAIN ? 6 : 12}px solid #141414`,
+              boxShadow: PLAIN ? 'none' : '14px 14px 0 #141414',
+              gridColumn: i === TASKS.length - 1 ? '1 / -1' : undefined,
               padding: '26px 36px 22px 32px',
               gap: 34,
               fontSize: 112,
-              lineHeight: 1.1,
-              whiteSpace: 'nowrap',
+              lineHeight: 1.1, // the long 'finegrained error decomposition' wraps to two lines
             }}
           >
             <span
@@ -1805,11 +1833,10 @@ function TasksCard() {
 /* ---------- Recognition on object crops (the plot half of the old card 12) ---------- */
 function CropsCard() {
   return (
-    <div className="absolute flex flex-col" style={{ left: 120, right: 120, top: 100, gap: 30 }}>
-      <Prose style={{ fontSize: 120, marginBottom: 50 }}>Beyond full-image classification,<br />we also run the object crops recognition task, scored by five protocols:</Prose>
+    <div className="absolute flex flex-col" style={{ left: 120, right: 120, top: 100, gap: 60 }}>
       <CropLines />
-      <FamLegend size={80} />
-      <Prose style={{ fontSize: 120, marginTop: 70 }}>
+      <FamLegend size={100} />
+      <Prose style={{ fontSize: 120, marginTop: 110 }}>
         Any − Largest ≈ 11 pp: models often miss the largest object yet get a smaller one.
         <br />
         Without context (All), supervised models lose 29 pp, MLLMs 13.
@@ -1896,7 +1923,7 @@ function DerivedCard() {
               <span className="font-bold">Empirical lower-bound estimate of annotation error,</span> from the
             </div>
             <div>
-              answers two models with uncorrelated error patterns agree on <span className="font-mono font-bold">ReGT</span>
+              answers two models with uncorrelated error patterns agree on <span className="font-mono"><RIN /></span>
             </div>
           </div>
           <div className="flex flex-wrap items-center whitespace-nowrap font-mono font-semibold text-ink" style={{ columnGap: 60, rowGap: 16, fontSize: 90, marginTop: 110 }}>
@@ -1928,49 +1955,11 @@ function DerivedCard() {
 const PRIOR_ML = [
   { name: 'ReImageNet', v: 31.9, n: '50,000', ours: true },
   { name: 'ImageNetMultiLabel', v: 21.6, n: '10,000' },
-  { name: 'Multi-label ann.', v: 18.3, n: '20,000' },
-  { name: 'ReaL', v: 14.9, n: '50,000' },
+  { name: 'Multi-label annotations', v: 18.3, n: '20,000' },
+  { name: 'ImageNet ReaL', v: 14.9, n: '50,000' },
   { name: 'Label Errors', v: 11.0, n: '5,440' },
 ]
 /* S− accuracy of GPT-5.4, Qwen3-VL, Gemma 4, EVA-02: against the prior set's labels (a) vs ReGT (b) */
-function PriorMlBars() {
-  const W0 = 5360
-  const PL = 1450,
-    PR = 4250,
-    D1 = 35
-  const X = (v: number) => PL + (v / D1) * (PR - PL)
-  const ROW = 135
-  const H0 = PRIOR_ML.length * ROW
-  return (
-    <svg className="text-ink" width={W0} height={H0} style={{ display: 'block', overflow: 'visible' }}>
-      <defs>
-        <pattern id="pr-hatch" width="30" height="30" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-          <rect width="30" height="30" fill="#fff" />
-          <rect width="14" height="30" fill="rgba(20,20,20,0.35)" />
-        </pattern>
-      </defs>
-      {PRIOR_ML.map((d, i) => {
-        const cy = i * ROW + ROW / 2
-        return (
-          <g key={d.name}>
-            <text x={0} y={cy} dominantBaseline="central" className={d.ours ? 'font-body font-bold' : 'font-body font-semibold'} fill="currentColor" fontSize={104}>
-              {d.name}
-            </text>
-            <rect x={PL} y={cy - 55} width={X(d.v) - PL} height={110} fill={d.ours ? '#f4d85a' : 'url(#pr-hatch)'} stroke="currentColor" strokeWidth={7} />
-            <text x={X(d.v) + 26} y={cy} dominantBaseline="central" className="font-mono font-semibold" fill="currentColor" fontSize={104}>
-              {d.v.toFixed(1)}%
-            </text>
-            <text x={W0} y={cy} textAnchor="end" dominantBaseline="central" className="font-mono font-semibold" fill="currentColor" fillOpacity={0.8} fontSize={104}>
-              of {d.n}
-            </text>
-          </g>
-        )
-      })}
-      <line x1={PL} y1={0} x2={PL} y2={H0} stroke="currentColor" strokeWidth={8} />
-    </svg>
-  )
-}
-
 /* ReaL -> ReGT label flow (paper Suppl. alluvial, redrawn in poster style).
    Node totals are the paper's labels; the flow sizes are read off the paper's figure (thickness at the ReGT side,
    fitted to those totals), so they are accurate to roughly 1-2 %. Rows = ReaL category, columns = ReGT category. */
@@ -1985,8 +1974,8 @@ const FLOW: number[][] = [
   [120, 479, 421, 1562, 581],
 ]
 const FLOW_COLOR: Record<string, string> = {
-  'M−': '#f0a79d',
-  'M+': '#8fd6bd',
+  'M−': P.mMinus,
+  'M+': P.mPlus,
   'S−': RED,
   'S+': GREEN,
   N: '#9a968e',
@@ -2043,7 +2032,7 @@ function AlluvialReal({ k = 1 }: { k?: number }) {
         ImageNet ReaL
       </text>
       <text x={XR + BW / 2} y={140} textAnchor="middle" className="font-body font-bold" fill="currentColor" fontSize={62}>
-        ReImageNet
+        <RIN svg />
       </text>
       {ribbons.map((r) => (
         <path key={`${r.i}${r.j}`} d={r.d} fill={FLOW_COLOR[FLOW_ORDER[r.i]]} fillOpacity={0.5} />
@@ -2108,11 +2097,161 @@ function MultilabelStrip() {
   )
 }
 
-function PriorCard() {
+/* prior reannotations of the val set: how many efforts checked each image, and whether they agreed.
+   Counts from the blog "ImageNet flaws", Fig. 3 (read from its multiple_papers.svg); agree = identical labels across all efforts.
+   Drill-down: all 50k images -> the 28.6k checked by 2+ efforts, fanned out to full width -> same vs. conflicting labels. */
+const PRIOR_ONCE = 21411
+const PRIOR_AGREE = 16297
+const PRIOR_CONFLICT = 12292
+
+function PriorAgreeZoom() {
+  const W0 = R.M6[2] - 2 * BORDER - 240 // = the card's content width, so the funnel meets the red example box's edges
+  const B1 = 230 // top bar (same height as the zoomed bar, so both rows read at one size)
+  const FAN = 170 // funnel height
+  const B2 = 230 // zoomed bar
+  const tot = PRIOR_ONCE + PRIOR_AGREE + PRIOR_CONFLICT
+  const multi = PRIOR_AGREE + PRIOR_CONFLICT
+  const xm = (PRIOR_ONCE / tot) * W0 // where "2+ efforts" starts on the top bar
+  const xa = (PRIOR_AGREE / multi) * W0 // agree | conflict split on the zoomed bar
+  const y2 = B1 + FAN
+  const TAIL = 130 // funnel from the red segment down into the example below
+  const pct = (v: number, t: number) => `${Math.round((v / t) * 100)}%`
+  const label = { dominantBaseline: 'central' as const, className: 'font-mono font-bold', fontSize: 130 }
+  return (
+    <svg className="text-ink" width={W0} height={y2 + B2 + TAIL} style={{ display: 'block', overflow: 'visible' }}>
+      <defs>
+        <pattern id="pa-hatch" width="90" height="90" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+          <rect width="90" height="90" fill="#fff" />
+          <rect width="12" height="90" fill="rgba(20,20,20,0.22)" />
+        </pattern>
+      </defs>
+      {/* all images: checked by one effort | by 2+ efforts */}
+      <rect x={0} y={0} width={xm} height={B1} fill="url(#pa-hatch)" stroke="currentColor" strokeWidth={7} />
+      <rect x={xm} y={0} width={W0 - xm} height={B1} fill="#cfcac0" stroke="currentColor" strokeWidth={7} />
+      <text x={40} y={B1 / 2} {...label} fill="currentColor" stroke="#fff" strokeWidth={16} paintOrder="stroke">
+        checked by one study {pct(PRIOR_ONCE, tot)}
+      </text>
+      <text x={xm + 40} y={B1 / 2} {...label} fill="currentColor">
+        checked by 2+ studies {pct(multi, tot)} ({multi.toLocaleString('en-US')})
+      </text>
+      {/* fan: the 2+ part widened to the full bar below */}
+      <polygon points={`${xm},${B1} ${W0},${B1} ${W0},${y2} 0,${y2}`} fill="rgba(20,20,20,0.17)" />
+      <line x1={xm} y1={B1} x2={0} y2={y2} stroke="currentColor" strokeWidth={10} strokeDasharray="30 18" />
+      <line x1={W0} y1={B1} x2={W0} y2={y2} stroke="currentColor" strokeWidth={10} strokeDasharray="30 18" />
+      {/* of those: same labels | conflicting labels */}
+      <rect x={0} y={y2} width={xa} height={B2} fill={GREEN} stroke="currentColor" strokeWidth={7} />
+      <rect x={xa} y={y2} width={W0 - xa} height={B2} fill={RED} stroke="currentColor" strokeWidth={7} />
+      <text x={40} y={y2 + B2 / 2} {...label} fill="#fff">
+        same labels {pct(PRIOR_AGREE, multi)} ({PRIOR_AGREE.toLocaleString('en-US')})
+      </text>
+      {/* the example below is one of the conflicting images */}
+      <polygon points={`${xa},${y2 + B2} ${W0},${y2 + B2} ${W0},${y2 + B2 + TAIL} 0,${y2 + B2 + TAIL}`} fill={RED} fillOpacity={0.24} />
+      <line x1={xa} y1={y2 + B2} x2={0} y2={y2 + B2 + TAIL} stroke={RED} strokeWidth={10} strokeDasharray="30 18" />
+      <line x1={W0} y1={y2 + B2} x2={W0} y2={y2 + B2 + TAIL} stroke={RED} strokeWidth={10} strokeDasharray="30 18" />
+      <text x={xa + 40} y={y2 + B2 / 2} {...label} fill="#fff">
+        conflicting {pct(PRIOR_CONFLICT, multi)} ({PRIOR_CONFLICT.toLocaleString('en-US')})
+      </text>
+    </svg>
+  )
+}
+
+/* one val image through every effort (ILSVRC2012_val_00013295): prior labels disagree, ReImageNet boxes every IN-1k object.
+   Boxes are ReImageNet's, in the image's own 500 x 375 px; crowd = one box over several instances (violet).
+   They are baked into ex-bus-boxes.png by tools/bake_bus_boxes.py (red #e0412f, crowd #8746ae, 18 px): re-run it after editing. */
+const BUS_BOXES: { c: keyof typeof BUS_CLS; b: [number, number, number, number]; crowd?: boolean }[] = [
+  { c: 'pole', b: [51, 103, 65, 276] },
+  { c: 'pole', b: [332, 135, 340, 165] },
+  { c: 'grille', b: [192, 283, 233, 311] },
+  { c: 'mirror', b: [252, 233, 266, 254] },
+  { c: 'wheel', b: [411, 249, 451, 260], crowd: true },
+  { c: 'pole', b: [494, 201, 499, 245] },
+  { c: 'pole', b: [413, 163, 422, 248] },
+  { c: 'wheel', b: [288, 284, 309, 318] },
+  { c: 'wheel', b: [364, 281, 384, 314] },
+]
+const BUS_CLS = {
+  pole: { name: 'post or pole' },
+  wheel: { name: 'car wheel' },
+  grille: { name: 'vehicle grille' },
+  mirror: { name: 'side mirror' },
+}
+// [effort, short citation, its label for this image]
+const BUS_PRIOR: [string, string, string | null][] = [
+  ['original label', '', 'school bus'],
+  // dataset names exactly as in the paper (results + supplement), citation in brackets
+  ['ImageNet ReaL', 'Beyer et al., 2020', 'trolleybus'],
+  ['Multi-label annotations', 'Shankar et al., 2020', 'passenger railroad car'],
+  ['Label Errors', 'Northcutt et al., 2021', 'trolleybus'],
+]
+
+function BusExample() {
+  const H = 1750
+  const W = (H * 500) / 375
+  const counts = (Object.keys(BUS_CLS) as (keyof typeof BUS_CLS)[]).map((c) => [c, BUS_BOXES.filter((b) => b.c === c).length] as const)
+  return (
+    <div className="flex flex-col font-body font-semibold text-ink" style={{ gap: 60, fontSize: 140, lineHeight: 1.12 }}>
+      <div className="flex items-start" style={{ gap: 100 }}>
+        {/* the image with our boxes baked in (tools/bake_bus_boxes.py: re-run after editing BUS_BOXES or H) */}
+        <img src={asset('ex-bus-boxes.png')} alt="Double-decker bus at a roadside, with ReImageNet boxes" className="block shrink-0" style={{ width: W, height: H }} />
+        {/* prior efforts: name (citation), their label under it; ours last, in the same column (no extra row under the image) */}
+        <div className="flex min-w-0 flex-1 flex-col" style={{ gap: 26 }}>
+          {BUS_PRIOR.map(([who, cite, lab]) => (
+            <div key={who} className="flex flex-col whitespace-nowrap" style={{ fontSize: 124 }}>
+              <span>
+                <span className="font-mono" style={{ fontSize: 104, opacity: 0.8 }}>
+                  {who}
+                </span>
+                {cite && <span style={{ fontSize: 76, opacity: 0.65 }}> ({cite})</span>}
+              </span>
+              {lab ? (
+                <span className="font-bold">
+                  <span style={{ textDecoration: `line-through ${RED} 9px` }}>{lab}</span> <span style={{ color: RED }}>✗</span>
+                </span>
+              ) : (
+                <span style={{ opacity: 0.55 }}>not in their subset</span>
+              )}
+            </div>
+          ))}
+          <div className="flex flex-col" style={{ paddingTop: 30, borderTop: '10px dashed rgba(20,20,20,0.3)' }}>
+            <span className="font-mono" style={{ fontSize: 134 }}>
+              <RIN />
+            </span>
+            <span className="font-bold">
+              {counts.map(([c, n], i) => (
+                <Fragment key={c}>
+                  {i > 0 && ', '}
+                  <span className="whitespace-nowrap">
+                    {BUS_CLS[c].name}
+                    {n > 1 && <span className="font-mono" style={{ fontSize: 118, opacity: 0.8 }}> ×{n}</span>}
+                  </span>
+                </Fragment>
+              ))}
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/* card 1: the problem first (prior studies disagree, one example), then our shift from image-label correction to
+   class-structure refinement, then the class-structure problems noted before but never resolved, with our rule for each */
+function ProblemsCard() {
+  const kick = { ...KICK_SENTENCE, fontSize: 120, color: INKV, marginBottom: 55 }
   return (
     <div className="absolute flex flex-col" style={{ left: 120, right: 120, top: 90, gap: 28 }}>
-      <Kicker style={{ ...KICK_SENTENCE, fontSize: 120, color: INKV, marginBottom: 55 }}>Multi-label images: ours vs. prior efforts</Kicker>
-      <PriorMlBars />
+      <Prose style={{ fontSize: 150, lineHeight: 1.15, marginBottom: 55, whiteSpace: 'nowrap' }}>
+        Several studies have corrected ImageNet-1k, but they often disagree:
+      </Prose>
+      <PriorAgreeZoom />
+      {/* one of the conflicting images: the prior labels vs. ours */}
+      <div style={{ border: `10px solid ${RED}`, background: `color-mix(in srgb, ${RED} 6%, transparent)`, padding: 60, marginTop: -28 }}>
+        <BusExample />
+      </div>
+      {/* the shift: prior studies fixed image labels only; we also fix the class structure */}
+      <div style={{ marginTop: 60 }}>
+        <ClassShiftTable />
+      </div>
     </div>
   )
 }
@@ -2135,7 +2274,7 @@ const EXAMPLES: { src: string; orig?: string; ar?: number; tag: string; ok: bool
     imgt: 'barbershop',
     regt: '+ 5 more,\nthe TV is a mirror reflection',
   },
-  { src: 'ex-pier.jpg', orig: 'ex-pier-orig.jpg', ar: 1125 / 1500, tag: 'wrong', ok: false, imgt: 'pier', regt: 'suspension bridge, cliff' },
+  { src: 'ex-pier.jpg', orig: 'ex-pier-orig.jpg', ar: 1125 / 1500, tag: 'wrong', ok: false, imgt: 'pier', regt: 'suspension\nbridge, cliff' },
   {
     src: 'ex-viper.jpg',
     tag: 'fine-grained',
@@ -2173,7 +2312,7 @@ function ExampleCell({ e, h }: { e: (typeof EXAMPLES)[number]; h: number }) {
 /* teaser (as in the paper's Fig. 1): original image -> arrow -> the same image with our labels and boxes */
 function TeaserArrow() {
   return (
-    <svg width={220} height={120} viewBox="0 0 220 120" className="shrink-0" style={{ color: INKV, marginTop: 490 }}>
+    <svg width={220} height={120} viewBox="0 0 220 120" className="shrink-0" style={{ color: INKV, marginTop: 702 }}>
       <line x1={10} y1={60} x2={160} y2={60} stroke="currentColor" strokeWidth={22} strokeLinecap="round" />
       <polygon points="140,10 215,60 140,110" fill="currentColor" />
     </svg>
@@ -2187,13 +2326,13 @@ function TeaserCol({ e, h, side }: { e: (typeof EXAMPLES)[number]; h: number; si
     <div className="flex min-w-0 flex-col" style={{ width: w, gap: 28 }}>
       <img src={asset(side === 'im' ? (e.orig ?? e.src) : e.src)} alt="" className="block shrink-0" style={{ height: h, width: w }} />
       <div className="flex flex-col items-start" style={{ gap: 14 }}>
-        <GtChip k={side === 'im' ? 'ImGT' : 'ReGT'} plain size={80} />
         {side === 'im' ? (
           <span className="font-body font-semibold text-ink" style={{ fontSize: 120, lineHeight: 1.12 }}>
             <span style={{ textDecoration: e.ok ? 'none' : `line-through ${RED} 9px` }}>{e.imgt}</span> <span style={{ color: e.ok ? GREEN : RED }}>{e.ok ? '✓' : '✗'}</span>
           </span>
         ) : (
-          <span className="font-body font-semibold text-ink" style={{ fontSize: 120, lineHeight: 1.12 }}>
+          // each line kept whole: "the TV is a mirror reflection" may run ~50 px past the photo's right edge
+          <span className="whitespace-nowrap font-body font-semibold text-ink" style={{ fontSize: 120, lineHeight: 1.12 }}>
             {e.regt.split('\n').map((l, i) => (
               <Fragment key={i}>
                 {i > 0 && <br />}
@@ -2211,15 +2350,21 @@ function ExamplesCard() {
   const H = 1100
   const [pier, bar] = [EXAMPLES[2], EXAMPLES[1]]
   return (
-    <div className="absolute flex items-start justify-between" style={{ left: 110, right: 110, top: 270, bottom: 90 }}>
-      <div className="flex items-start" style={{ gap: 50 }}>
-        <TeaserCol e={pier} h={H} side="im" />
-        <TeaserCol e={bar} h={H} side="im" />
+    <div className="absolute flex items-start justify-between" style={{ left: 110, right: 110, top: 60, bottom: 60 }}>
+      <div className="flex flex-col items-center" style={{ gap: 40 }}>
+        <GtChip k="ImGT" plain size={130} />
+        <div className="flex items-start" style={{ gap: 50 }}>
+          <TeaserCol e={pier} h={H} side="im" />
+          <TeaserCol e={bar} h={H} side="im" />
+        </div>
       </div>
       <TeaserArrow />
-      <div className="flex items-start" style={{ gap: 50 }}>
-        <TeaserCol e={pier} h={H} side="re" />
-        <TeaserCol e={bar} h={H} side="re" />
+      <div className="flex flex-col items-center" style={{ gap: 40 }}>
+        <GtChip k="ReGT" plain size={130} />
+        <div className="flex items-start" style={{ gap: 50 }}>
+          <TeaserCol e={pier} h={H} side="re" />
+          <TeaserCol e={bar} h={H} side="re" />
+        </div>
       </div>
     </div>
   )
@@ -2244,7 +2389,7 @@ function ZoomRow({ full, crop, imgt, regt, imgGap = 24 }: { full: string; crop: 
           ] as ['ImGT' | 'ReGT', string][]
         ).map(([k, t]) => (
           <div key={k} className="flex flex-col items-start" style={{ gap: 14 }}>
-            <GtChip k={k} plain size={80} />
+            <GtChip k={k} plain size={105} />
             <span className="font-body font-semibold text-ink" style={{ fontSize: 120, lineHeight: 1.12 }}>
               {t}
             </span>
@@ -2266,7 +2411,7 @@ function IterativeCard() {
         <span
           className="font-bold"
           style={{
-            background: 'linear-gradient(transparent 58%, rgba(244,216,90,0.65) 58%)',
+            background: `linear-gradient(transparent 58%, ${MARKER} 58%)`,
             padding: '0 8px',
           }}
         >
@@ -2284,12 +2429,13 @@ function IterativeCard() {
 
 /* ---------- MLLM vs. trained annotators (split off the iterative card) ---------- */
 function MllmCard() {
+  // short and wide (spans the middle column above card 9): heading, the two ≈50% bars side by side in one row, the take-away full width below
   return (
-    <div className="absolute flex flex-col" style={{ left: 120, right: 120, top: 60, gap: 56 }}>
-      <div className="font-body font-semibold text-ink" style={{ fontSize: 120, lineHeight: 1.12, marginRight: 380 }}>
+    <div className="absolute flex flex-col" style={{ left: 120, right: 120, top: 100, gap: 60 }}>
+      <div className="font-body font-semibold text-ink" style={{ fontSize: 120, lineHeight: 1.12, marginRight: 600 }}>
         Where a frontier MLLM disagreed with us
       </div>
-      <div className="flex flex-col" style={{ border: `10px solid ${INKV}`, marginTop: 40 }}>
+      <div className="flex" style={{ border: `10px solid ${INKV}` }}>
         {(
           [
             [RED, '#fff', 'the model was right: annotators went with its label or merged it'],
@@ -2304,7 +2450,7 @@ function MllmCard() {
               color: fg,
               padding: '30px 44px',
               gap: 60,
-              borderTop: i ? `10px solid ${INKV}` : undefined,
+              borderLeft: i ? `10px solid ${INKV}` : undefined,
             }}
           >
             <div className="shrink-0 font-display italic" style={{ fontSize: 190, lineHeight: 0.9 }}>
@@ -2316,12 +2462,12 @@ function MllmCard() {
           </div>
         ))}
       </div>
-      <Prose style={{ fontSize: 120, lineHeight: 1.12, marginTop: 20 }}>
+      <Prose style={{ fontSize: 120, lineHeight: 1.12 }}>
         {/* the take-away of this card: bold with a marker-style underline, not a full block */}
         <span
           className="font-bold"
           style={{
-            background: 'linear-gradient(transparent 58%, rgba(244,216,90,0.65) 58%)',
+            background: `linear-gradient(transparent 58%, ${MARKER} 58%)`,
             padding: '0 8px',
           }}
         >
@@ -2335,15 +2481,15 @@ function MllmCard() {
 
 /* ---------- #15 Take-aways & limitations ---------- */
 const TAKEAWAYS: [string, string][] = [
-  ['Stop building benchmarks in one shot.', 'Errors and definitional issues surface only while annotating.'],
-  ['Pair trained annotators with anonymized MLLM predictions.', 'With dedicated tools and a lead annotator bridging research and labeling, this is the quality ceiling at scale today.'],
-  ['Anchor fine-grained classes in curated resources.', 'iNaturalist, eBird and expert databases beat generic crowdsourcing.'],
-  ['MLLM benchmarks repeat ImageNet’s mistakes,', 'crowdsourced the same way or labeled by the very models they evaluate.'],
+  ['Benchmarks should evolve with the field.', 'Errors and definitional issues surface only while annotating.'],
+  ['Human-MLLM annotation outperforms either one alone.', 'With dedicated tools and a lead annotator bridging research and labeling, this is the quality ceiling at scale today.'],
+  ['Anchor annotation guidelines in curated resources.', 'iNaturalist, eBird and expert databases beat generic crowdsourcing.'],
+  ['Other benchmarks repeat ImageNet’s mistakes.', 'crowdsourced the same way or labeled by the very models they evaluate.'],
 ]
 
 function TakeawayCard() {
   return (
-    <div className="absolute flex flex-col" style={{ left: 120, right: 120, top: 110, gap: 80 }}>
+    <div className="absolute flex flex-col" style={{ left: 120, right: 120, top: 100, gap: 58 }}>
       {TAKEAWAYS.map(([h], i) => (
         <div key={h} className="flex items-start" style={{ gap: 46, marginRight: i === 0 ? 380 : 0 }}>
           <div
@@ -2368,10 +2514,105 @@ function TakeawayCard() {
   )
 }
 
+/* card 6: the former cards 6-9 as titled blocks inside one big card (coordinates are in the card's scaled content space, see SCALE.MR) */
+function ResultsBlocks() {
+  const blocks: { title: string; x: number; y: number; w: number; h: number; node: ReactNode }[] = [
+    { title: 'Beyond the original benchmark', x: 140, y: 250, w: 4200, h: 1060, node: <TasksCard /> },
+    { title: 'Accuracy on ReImageNet', x: 140, y: 1570, w: 4200, h: 5400, node: <AccuracyCard /> },
+    { title: 'Recognition on object crops', x: 4480, y: 250, w: 4260, h: 3120, node: <CropsCard /> },
+    { title: 'Errors in derived benchmarks', x: 4480, y: 3630, w: 4400, h: 3300, node: <DerivedCard /> },
+  ]
+  return (
+    <>
+      {blocks.map((b) => (
+        <Fragment key={b.title}>
+          <div
+            className="absolute z-10 whitespace-nowrap font-mono font-semibold text-white"
+            style={{ left: b.x, top: b.y - 160, background: TAG, padding: '20px 60px 16px', fontSize: 100, letterSpacing: 3, lineHeight: 1.1 }}
+          >
+            {rin(b.title)}
+          </div>
+          <div className="absolute" style={{ left: b.x, top: b.y, width: b.w, height: b.h }}>
+            {b.node}
+            <div className="pointer-events-none absolute inset-0" style={{ border: '10px dashed rgba(20,20,20,0.3)', boxSizing: 'border-box' }} />
+          </div>
+        </Fragment>
+      ))}
+    </>
+  )
+}
+
+/* card 3: the former cards 1 (what reannotation fixes) and 4 (attributes) as two blocks of one card.
+   Coordinates are in the card's own space; each block keeps its old size, its name tag sits in the block's free top band. */
+function AttributesCard() {
+  return (
+    <>
+        <div className="absolute flex flex-col" style={{ left: 130, right: 130, top: 170, gap: 100 }}>
+          <div className="flex flex-col" style={{ gap: 40 }}>
+          <div className="flex" style={{ gap: 50 }}>
+            <AttrCell name="rendition" color={ATTR.rendition} src="attr-rendition-piano.jpg" stat={2} text="Toy, drawing or other stylized depiction" />
+            <AttrCell name="crowd" color={ATTR.crowd} src="attr-crowd-flamingo.jpg" pos="center bottom" stat={0} text="5+ instances of one class, only one bbox" />
+            <AttrCell name="text-recognition" color={ATTR.text} src="attr-text-theater.jpg" stat={3} text="Recognition possible only by reading text" />
+            <AttrCell name="reflection" color={ATTR.reflection} src="attr-reflection-mau.jpg" stat={1} text="Object seen in a mirror, glass, water, …" />
+          </div>
+          <Prose style={{ fontSize: 104 }}>
+            accuracy change per attribute w.r.t. single label images:
+          </Prose>
+          </div>
+          <div className="flex" style={{ gap: 70 }}>
+            <div className="flex min-w-0 flex-col" style={{ gap: 18, width: 'calc((100% - 70px) / 2)' }}>
+              <div className="flex" style={{ gap: 20 }}>
+                {[
+                  ['attr-dominant-terriers.jpg', 'both dominant'],
+                  ['attr-notdominant-cap.jpg', 'not dominant'],
+                ].map(([src, tag]) => (
+                  <div key={src} className="flex min-w-0 flex-1 flex-col items-center" style={{ gap: 10 }}>
+                    <div className="w-full" style={{ aspectRatio: '4 / 3', overflow: 'hidden' }}>
+                      <img src={asset(src)} alt="" className="block h-full w-full" style={{ objectFit: 'cover' }} />
+                    </div>
+                    <div className="whitespace-nowrap font-mono font-semibold text-ink" style={{ fontSize: 120 }}>
+                      {tag}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="flex min-w-0 flex-1 items-center">
+              <AttrNote name="dominant" color={ATTR.dominant} text="An object noticed immediately according to the annotator’s judgment (inherently subjective)" />
+            </div>
+          </div>
+        </div>
+    </>
+  )
+}
+
+function FixesAttrBlocks() {
+  const blocks: { title: string; color: string; x: number; y: number; w: number; h: number; node: ReactNode }[] = [
+    { title: 'Before vs. after', color: TAG, x: 70, y: 60, w: 5560, h: 1660, node: <ExamplesCard /> },
+    { title: 'Attributes', color: TAG, x: 0, y: 1750, w: 5700, h: 3440, node: <AttributesCard /> },
+  ]
+  return (
+    <>
+      {blocks.map((b) => (
+        <div key={b.title} className="absolute" style={{ left: b.x, top: b.y, width: b.w, height: b.h }}>
+          {b.node}
+          {/* no in-card tag for the first block: the card's own name already says "Before vs. after" */}
+          {b.title !== 'Before vs. after' && <div
+            className="absolute z-10 whitespace-nowrap font-mono font-semibold text-white"
+            style={{ left: 60, top: 0, background: b.color, padding: '20px 60px 16px', fontSize: 100, letterSpacing: 3, lineHeight: 1.1 }}
+          >
+            {b.title}
+          </div>}
+        </div>
+      ))}
+    </>
+  )
+}
+
 function Panel({ id, children }: { id: PanelId; children?: ReactNode }) {
   const [x, y, w, h] = R[id]
   const m = META[id]
-  const color = GROUP[m.group].color
+  const color = TAG // corner handles + gray-mode border: same single tag colour
   const variant = m.variant ?? 'gray'
   const nn = m.seed ?? (typeof m.n === 'number' ? m.n : 5)
   const t = tiltFor(nn)
@@ -2387,15 +2628,17 @@ function Panel({ id, children }: { id: PanelId; children?: ReactNode }) {
         height: h,
         background: cardBg(m.group, variant),
         // dark cards: an ink border would vanish into the card, so they use their role colour (as the label tag and corner handles do)
-        border: `${BORDER}px solid ${BG_MODE === 'gray' || variant === 'dark' ? color : INK}`,
+        border: `${BORDER}px solid ${TAG}`, // the card's own stroke is the gray bounding box (no separate frame)
         boxSizing: 'border-box',
-        boxShadow: BG_MODE === 'gray' ? '0 0 0 12px #141414, 26px 26px 0 12px #141414' : '26px 26px 0 #141414',
-        transform: `rotate(${rz}deg) skew(${t.skx}deg, ${t.sky}deg)`,
+        // lighter hard shadow than the old 26 px ink one
+        boxShadow: BG_MODE === 'gray' ? '0 0 0 12px #141414, 26px 26px 0 12px #141414' : PLAIN ? SOFT_SHADOW : CARD_SHADOW,
+        // all cards axis-parallel: no rotation or skew (ROT / tiltFor kept only for the thread anchors' history)
+        transform: 'none',
       }}
       data-panel={m.n}
     >
       <Label group={m.group} wrapW={m.wrap ? w : undefined}>
-        {m.title}
+        {rin(m.title)}
       </Label>
       {m.n !== undefined && <Index n={m.n} />}
       {m.contrib && (
@@ -2437,11 +2680,11 @@ function Panel({ id, children }: { id: PanelId; children?: ReactNode }) {
 
 /* ---------- Title card: annotated object ---------- */
 const BOX_W = 7300 // wider than the text block on purpose: the text is sized from CONTENT_W, so the rest is margin
-const BOX_H = 5000
+const BOX_H = 4875 // keep in step with TITLE.y
 const BOX = { l: 60, r: 60, t: 190, b: 230 }
-const TITLE_ROT = -1.2
-const LOGO_H = 520 // credential logos, bottom right corner of the poster
-const LOGO_GAP = 200 // gap between the logos
+const TITLE_ROT = 0
+const LOGO_H = 520 // credential logos, bottom-left corner of the poster (under card 9)
+const LOGO_GAP = 500 // gap between the logos
 const LOGO_INSET = 200 // distance from the poster's right / bottom edge
 
 function Handle({ style }: { style: CSSProperties }) {
@@ -2469,19 +2712,19 @@ function AttrChip({ label, checked = true }: { label: string; checked?: boolean 
       style={{
         border: '20px solid #141414',
         padding: '18px 60px 18px 40px',
-        fontSize: 96,
+        fontSize: 112,
         gap: 40,
       }}
     >
       <span
         className="inline-flex items-center justify-center"
         style={{
-          width: 90,
-          height: 90,
+          width: 100,
+          height: 100,
           border: '16px solid #141414',
           background: checked ? RED : '#fff',
           color: '#fff',
-          fontSize: 80,
+          fontSize: 88,
           lineHeight: 1,
         }}
       >
@@ -2517,6 +2760,8 @@ function FitLine({ children, target, max, className, style }: { children: ReactN
           position: 'absolute',
           visibility: 'hidden',
           fontSize: 400,
+          // own letter-spacing: an inherited em value arrives as px of the *current* size, so each re-measure would drift
+          letterSpacing: style?.letterSpacing,
           whiteSpace: 'nowrap',
           pointerEvents: 'none',
         }}
@@ -2550,13 +2795,13 @@ function TitleBlock() {
       <div
         className="absolute"
         style={{
-          left: BOX.l + 50,
-          right: BOX.r + 50,
-          top: BOX.t + 50,
-          bottom: BOX.b + 50,
-          background: '#f4efe6',
-          border: '36px solid #141414',
-          boxShadow: '30px 30px 0 #141414',
+          // single stroke like the cards: the white card fills the red frame (no inner ink border)
+          left: BOX.l,
+          right: BOX.r,
+          top: BOX.t,
+          bottom: BOX.b,
+          background: '#ffffff', // title card: plain white
+          boxShadow: PLAIN ? SOFT_SHADOW : CARD_SHADOW,
         }}
       />
       <div
@@ -2566,26 +2811,26 @@ function TitleBlock() {
           top: BOX.t,
           width: boxW,
           height: boxH,
-          border: `40px solid ${RED}`,
+          border: `62px solid ${RED}`, // thicker than the cards' outline: the title card stands out
           boxSizing: 'border-box',
         }}
       >
-        {hx.flatMap((x, i) => hy.map((y, j) => (i === 1 && j === 1 ? null : <Handle key={`${i}${j}`} style={{ left: x, top: y }} />)))}
+        {/* handles on the four corners only (no mid-edge ones) */}
+        {hx.flatMap((x, i) => hy.map((y, j) => (i === 1 || j === 1 ? null : <Handle key={`${i}${j}`} style={{ left: x, top: y }} />)))}
       </div>
+      {/* top edge: the ReImageNet tag, then the four attribute chips beside it (bottoms on the box's top edge) */}
+      <div className="absolute flex items-end" style={{ left: BOX.l - 12, bottom: BOX_H - BOX.t - 10, gap: 60 }}>
       <div
-        className="absolute whitespace-nowrap font-mono font-semibold text-white"
+        className="whitespace-nowrap font-mono font-semibold text-white"
         style={{
-          left: BOX.l - 12,
-          top: 20,
           background: RED,
-          padding: '30px 90px 24px 70px',
-          fontSize: 110,
+          padding: '18px 90px 14px 70px', // tighter than before: the bigger tag would otherwise touch the poster's top edge
+          fontSize: Math.round(LABEL_FS / TITLE_SCALE), // = the card title tags once the title card is scaled
           letterSpacing: 4,
         }}
       >
-        ReGT: ReImageNet
+        <RIN />
       </div>
-      <div className="absolute flex" style={{ left: BOX.l, bottom: 20, gap: 60 }}>
         <AttrChip label="multilabel" />
         <AttrChip label="boxes" />
         <AttrChip label="revised classes" />
@@ -2599,48 +2844,26 @@ function TitleBlock() {
           className="font-display text-ink"
           style={{
             lineHeight: 0.95,
-            transform: 'skewX(-8deg)',
+            transform: PLAIN ? 'none' : 'skewX(-8deg)',
             marginTop: 30,
             letterSpacing: '0.01em',
           }}
         >
           DOOMED TO RE-ANNOTATE,
+          <br />
+          FOREVER:
+          <br />
+          THE IMAGENET STORY
         </FitLine>
-        <FitLine
-          target={CONTENT_W - 1840}
-          max={1100}
-          className="font-display"
-          style={{
-            color: RED,
-            lineHeight: 0.92,
-            transform: 'skewX(-8deg) rotate(-1.5deg)',
-            letterSpacing: '0.01em',
-          }}
-        >
-          FOREVER!
-        </FitLine>
-        <div
-          className="bg-ink font-display italic text-comic-yellow"
-          style={{
-            padding: '30px 140px 10px',
-            marginTop: 40,
-            transform: 'skewX(-6deg) rotate(-1deg)',
-          }}
-        >
-          <FitLine target={CONTENT_W - 985} max={560} style={{ lineHeight: 1, letterSpacing: '0.015em' }}>
-            The ImageNet Story
-          </FitLine>
-        </div>
         {/* TL;DR sticker (the old yellow "Key numbers" card), stuck on the title card so it is the first thing read at the poster */}
         <div
           className="relative flex flex-col items-center"
           style={{
-            background: '#f4d85a',
-            border: '20px solid #141414',
-            boxShadow: '26px 26px 0 #141414',
+            background: HILITE,
+            border: `${PLAIN ? 8 : 20}px solid #141414`,
+            boxShadow: PLAIN ? 'none' : '26px 26px 0 #141414',
             padding: '90px 50px 60px',
             marginTop: 180,
-            transform: 'rotate(-0.8deg)',
           }}
         >
           <div
@@ -2651,13 +2874,13 @@ function TitleBlock() {
               transform: 'translateY(-100%)',
               background: RED,
               padding: '14px 50px 10px',
-              fontSize: 84,
+              fontSize: 110,
               letterSpacing: 6,
             }}
           >
             TL;DR
           </div>
-          <FitLine target={CONTENT_W - 795} max={200} className="font-body font-semibold text-ink" style={{ lineHeight: 1.2 }}>
+          <FitLine target={CONTENT_W - 600} max={226} className="font-body font-semibold text-ink" style={{ lineHeight: 1.2 }}>
             We reannotated the whole ImageNet-1k validation set:
           </FitLine>
           <div className="flex items-stretch" style={{ width: CONTENT_W - 600, marginTop: 45 }}>
@@ -2679,7 +2902,7 @@ function TitleBlock() {
                 <div className="font-display italic" style={{ fontSize: 400, lineHeight: 1, letterSpacing: '0.01em', color: INK }}>
                   {num}
                 </div>
-                <div className="font-body font-semibold text-ink" style={{ fontSize: 80, lineHeight: 1.15, whiteSpace: 'nowrap', marginTop: 10 }}>
+                <div className="font-body font-semibold text-ink" style={{ fontSize: 130, lineHeight: 1.15, whiteSpace: 'nowrap', marginTop: 20 }}>
                   {lines.map((l) => (
                     <div key={l}>{l}</div>
                   ))}
@@ -2688,10 +2911,10 @@ function TitleBlock() {
             ))}
           </div>
         </div>
-        <FitLine target={CONTENT_W - 750} max={142} className="font-mono font-semibold text-ink" style={{ marginTop: 185, lineHeight: 1.3 }}>
+        <FitLine target={CONTENT_W - 250} max={190} className="font-mono font-semibold text-ink" style={{ marginTop: 245, lineHeight: 1.3 }}>
           Illia Volkov · Nikita Kisel · Tetiana Mishkina · Klara Janouskova · Jiri Matas
         </FitLine>
-        <FitLine target={CONTENT_W - 985} max={106} className="font-mono text-ink/80" style={{ marginTop: 38, lineHeight: 1.3 }}>
+        <FitLine target={CONTENT_W - 600} max={140} className="font-mono text-ink/80" style={{ marginTop: 38, lineHeight: 1.3 }}>
           Visual Recognition Group · Czech Technical University in Prague
         </FitLine>
       </div>
@@ -2812,8 +3035,8 @@ function edgeNode(id: PanelId): Pt {
   // slide it along the border to just past the label; if the label leaves no room (narrow card), put it on the side edge facing the title instead
   if (Math.abs(v - y) < 1) {
     const m = META[id]
-    const chars = `${GROUP[m.group].name} · ${m.title}`.length
-    const labelW = chars * (119 * 0.6 + 4) + 173 + BORDER
+    const chars = m.title.length
+    const labelW = chars * (LABEL_FS * 0.6 + 4) + 173 + BORDER
     if (u < x + labelW + 90) {
       if (x + labelW + 140 <= x + w - 450) u = x + labelW + 140
       else {
@@ -2828,18 +3051,14 @@ function edgeNode(id: PanelId): Pt {
 /* hand-routed hops between consecutive cards (poster px): both ends sit a little inside the card borders, clear of the name tags and
    number chips; hops 2 -> 3 and 3 -> 4 pass under the title card. Every hop is a smooth curve through its points. */
 const STORY: Pt[][] = [
-  [{ x: 4300, y: 2370 }, { x: 4300, y: 2790 }], // 1 -> 2
-  [{ x: 5870, y: 4200 }, { x: 9938, y: 4300 }, { x: 14060, y: 4100 }], // 2 -> 3 (behind the title)
-  [{ x: 17700, y: 5335 }, { x: 15000, y: 5440 }, { x: 12000, y: 5528 }, { x: 8000, y: 5538 }, { x: 6250, y: 5580 }, { x: 5890, y: 5950 }], // 3 -> 4 (along the gap under the title)
-  [{ x: 4300, y: 9350 }, { x: 4300, y: 9660 }], // 4 -> 5
-  [{ x: 5960, y: 10300 }, { x: 6050, y: 8900 }, { x: 6060, y: 7150 }, { x: 6205, y: 6450 }], // 5 -> 6 (up the gap between the left and middle columns)
-  [{ x: 9000, y: 6950 }, { x: 9000, y: 7290 }], // 6 -> 7
-  [{ x: 10300, y: 7800 }, { x: 10410, y: 7650 }, { x: 10520, y: 7450 }], // 7 -> 8
-  [{ x: 13650, y: 8670 }, { x: 13650, y: 9060 }], // 8 -> 9
-  [{ x: 14700, y: 9500 }, { x: 14780, y: 9400 }, { x: 14880, y: 9300 }], // 9 -> 10 (Labels & boxes)
-  [{ x: 16960, y: 8235 }, { x: 16960, y: 7885 }], // 10 -> 11
-  [{ x: 19590, y: 7880 }, { x: 19775, y: 8250 }, { x: 19655, y: 8750 }], // 11 -> 12 (down the right side)
-  [{ x: 18400, y: 10000 }, { x: 18400, y: 10480 }], // 12 -> 13
+  [{ x: 5900, y: 1500 }, { x: 9938, y: 1450 }, { x: 14040, y: 1400 }], // 1 -> 2 (behind the title, into Labels & boxes' left edge)
+  [{ x: 15800, y: 2370 }, { x: 16200, y: 2560 }, { x: 16600, y: 2720 }], // 2 -> 3 (Labels & boxes bottom -> Image splits top, right of its tag)
+  [{ x: 15200, y: 4880 }, { x: 14600, y: 5230 }, { x: 12000, y: 5290 }, { x: 8000, y: 5280 }, { x: 5300, y: 5290 }, { x: 4400, y: 5500 }], // 3 -> 4 (Image splits bottom, in the strip under the title, into Annotation pipeline's top edge)
+  [{ x: 3500, y: 7830 }, { x: 3500, y: 8200 }], // 4 -> 5 (card 4 bottom -> card 5 top, right of 5's name tag)
+  [{ x: 3500, y: 10340 }, { x: 3500, y: 10710 }], // 5 -> 6 (Annotation is iterative -> Takeaways, right of its tag)
+  [{ x: 5050, y: 11100 }, { x: 5170, y: 10800 }, { x: 5290, y: 10500 }], // 6 -> 7 (Takeaways' right edge, up the column gap, into Before vs. after's left edge)
+  [{ x: 8500, y: 10830 }, { x: 8500, y: 11280 }], // 7 -> 8 (Before vs. after bottom -> MLLM vs. annotators top, right of its tag)
+  [{ x: 10900, y: 11900 }, { x: 11160, y: 11900 }], // 8 -> 9 (MLLM vs. annotators -> results)
 ]
 
 function storyPath(pts: Pt[]): string {
@@ -2857,16 +3076,16 @@ function storyPath(pts: Pt[]): string {
 
 /* the story, card by card: title -> 1 -> 2 -> ... -> 13. Each hop takes its target card's role colour; same look as the old
    title yarns (ink cord + coloured dashes, square handle at each end). Drawn under the panels, handles on top. */
-const STORY_ORDER: PanelId[] = ['M2', 'M6', 'C', 'A2', 'M1', 'M5', 'M3', 'M8', 'M7', 'B', 'M9', 'M11', 'M10']
+const STORY_ORDER: PanelId[] = ['M6', 'B', 'C', 'M1', 'M9', 'M10', 'MA', 'M11', 'MR'] // reading order #1..#9
 const HOPS: { d: string; color: string; ends: Pt[] }[] = [
   // title -> card 1 (the story starts at the title)
   (() => {
     const e = edgeNode(STORY_ORDER[0])
-    return { d: `M ${TITLE.x} ${TITLE.y} L ${e.x} ${e.y}`, color: GROUP[META[STORY_ORDER[0]].group].color, ends: [e] }
+    return { d: `M ${TITLE.x} ${TITLE.y} L ${e.x} ${e.y}`, color: THREAD, ends: [e] }
   })(),
   ...STORY.map((pts, i) => ({
     d: storyPath(pts),
-    color: GROUP[META[STORY_ORDER[i + 1]].group].color,
+    color: THREAD,
     ends: [pts[0], pts[pts.length - 1]],
   })),
 ]
@@ -2897,7 +3116,7 @@ function Nodes() {
 /* ---------- Poster ---------- */
 function Poster() {
   return (
-    <div className="relative overflow-hidden" style={{ width: W, height: H, background: CANVAS }}>
+    <div className="relative overflow-hidden" data-style={PLAIN ? 'plain' : 'comic'} style={{ width: W, height: H, background: CANVAS }}>
       {/* annotation canvas: fine grid with stronger lines every 5 cells */}
       <div
         className="absolute inset-0"
@@ -2911,15 +3130,15 @@ function Poster() {
       <div
         className="absolute inset-0"
         style={{
-          backgroundImage: 'radial-gradient(rgba(20,20,20,0.12) 17px, transparent 19px), radial-gradient(rgba(20,20,20,0.12) 17px, transparent 19px)',
+          backgroundImage: PLAIN ? 'none' : CLASSIC ? 'radial-gradient(rgba(20,20,20,0.06) 17px, transparent 19px), radial-gradient(rgba(20,20,20,0.06) 17px, transparent 19px)' : 'radial-gradient(rgba(20,20,20,0.12) 17px, transparent 19px), radial-gradient(rgba(20,20,20,0.12) 17px, transparent 19px)',
           backgroundSize: '130px 130px, 130px 130px',
           backgroundPosition: '0 0, 65px 65px',
         }}
       />
 
-      {/* soft attribute-colour glows in the corners (the paper's five attribute colours) */}
+      {/* soft attribute-colour glows in the corners (the paper's five attribute colours): comic palette only */}
       <div
-        className="absolute inset-0"
+        className={CLASSIC ? 'hidden' : 'absolute inset-0'}
         style={{
           backgroundImage: [
             'radial-gradient(26% 44% at 0% 0%, rgba(247,118,61,0.16), transparent 100%)', // rendition
@@ -2940,7 +3159,6 @@ function Poster() {
         <DistBars />
       </Panel>
       <Panel id="C">
-        <GtDefs />
         <SplitsTree />
       </Panel>
 
@@ -2952,66 +3170,15 @@ function Poster() {
       <Panel id="M1">
         <PipelineCard />
       </Panel>
-      <Panel id="A2">
-        <div className="absolute flex flex-col justify-between" style={{ left: 130, right: 130, top: 270, bottom: 100 }}>
-          <div className="flex flex-col" style={{ gap: 40 }}>
-          <div className="flex" style={{ gap: 50 }}>
-            <AttrCell name="rendition" color={ATTR.rendition} src="attr-rendition-piano.jpg" stat={2} text="Toy, drawing or other stylized depiction" />
-            <AttrCell name="crowd" color={ATTR.crowd} src="attr-crowd-flamingo.jpg" pos="center bottom" stat={0} text="5+ instances of one class, collapsed into a single box" />
-            <AttrCell name="text-recognition" color={ATTR.text} src="attr-text-theater.jpg" stat={3} text="Class is only recognizable by reading the text" />
-            <AttrCell name="reflection" color={ATTR.reflection} src="attr-reflection-mau.jpg" stat={1} text="Object seen in a mirror or water surface" />
-          </div>
-          <Prose style={{ fontSize: 104 }}>
-            Tiles: accuracy change per attribute w.r.t. S images
-          </Prose>
-          <Prose style={{ fontSize: 104 }}>Text: language-aligned models read it (MLLMs +12 pp), supervised ones mostly cannot.<br />Renditions hurt every family, supervised models most.</Prose>
-          </div>
-          <div className="flex" style={{ gap: 70 }}>
-            <div className="flex min-w-0 flex-col" style={{ gap: 18, width: 'calc((100% - 70px) / 2)' }}>
-              <div className="flex" style={{ gap: 20 }}>
-                {[
-                  ['attr-dominant-terriers.jpg', 'both dominant'],
-                  ['attr-notdominant-cap.jpg', 'not dominant'],
-                ].map(([src, tag]) => (
-                  <div key={src} className="flex min-w-0 flex-1 flex-col items-center" style={{ gap: 10 }}>
-                    <div className="w-full" style={{ aspectRatio: '4 / 3', overflow: 'hidden' }}>
-                      <img src={asset(src)} alt="" className="block h-full w-full" style={{ objectFit: 'cover' }} />
-                    </div>
-                    <div className="whitespace-nowrap font-mono font-semibold text-ink" style={{ fontSize: 120 }}>
-                      {tag}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-            <div className="flex min-w-0 flex-1 items-center">
-              <AttrNote name="dominant" color={ATTR.dominant} text="Noticed immediately: a judgment, not a matter of size" />
-            </div>
-          </div>
-        </div>
+      <Panel id="MA">
+        <FixesAttrBlocks />
       </Panel>
       {/* scattered pile: method + results, in reading order */}
-      <Panel id="M2">
-        <ExamplesCard />
-      </Panel>
-      <Panel id="M3">
-        <AccuracyCard />
-      </Panel>
-      <Panel id="M5">
-        <TasksCard />
-      </Panel>
-      <Panel id="M8">
-        <CropsCard />
+      <Panel id="MR">
+        <ResultsBlocks />
       </Panel>
       <Panel id="M6">
-        <ClassesCard />
-        {/* card 14 (prior reannotations' multilabel ratio) merged in below the labeling rules */}
-        <div className="absolute" style={{ left: 0, right: 0, top: 1200, borderTop: '10px dashed rgba(20,20,20,0.3)' }}>
-          <PriorCard />
-        </div>
-      </Panel>
-      <Panel id="M7">
-        <DerivedCard />
+        <ProblemsCard />
       </Panel>
       <Panel id="M9">
         <IterativeCard />
@@ -3026,8 +3193,9 @@ function Poster() {
       <TitleBlock />
       <Nodes />
 
-      {/* credentials, poster's bottom right corner: VRG, CTU, NeurIPS */}
-      <div className="absolute flex items-center" style={{ right: LOGO_INSET, bottom: LOGO_INSET, height: LOGO_H, gap: LOGO_GAP, zIndex: 40 }}>
+      {/* credentials: VRG, CTU, NeurIPS */}
+      {/* bottom-left corner: under card 9, centred in the left column's width and in the strip below the card */}
+      <div className="absolute flex items-center justify-center" style={{ left: R.M10[0], width: R.M10[2], bottom: 140, height: LOGO_H, gap: LOGO_GAP, zIndex: 40 }}>
         <img src={asset('logo-vrg-full.png')} alt="Visual Recognition Group" style={{ height: LOGO_H, width: 'auto' }} />
         <img src={asset('logo-ctu.svg')} alt="Czech Technical University in Prague" style={{ height: LOGO_H, width: 'auto' }} />
         <img src={asset('logo-neurips.png')} alt="NeurIPS" style={{ height: LOGO_H, width: 'auto' }} />

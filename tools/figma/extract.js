@@ -325,6 +325,27 @@ window.__figmaExtract = async function () {
       } else words.push({ s: m.index, e: m.index + m[0].length, r: rs[0] })
     }
     if (!words.length) return
+    const fontCss = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`
+    const asc = ascentOf(fontCss)
+    const fa = fontAttrs(cs)
+    if (/^vertical/.test(cs.writingMode)) {
+      // vertical-rl / vertical-lr: glyphs run top-to-bottom, rotated 90deg clockwise (line-over = right side),
+      // so a column is a horizontal line rotated about its start; group words into columns by left
+      const cols = []
+      for (const w of words) {
+        const L = cols[cols.length - 1]
+        if (L && Math.abs(w.r.left - L.left) < 1 && w.r.top >= L.bottom - 1) { L.e = w.e; L.bottom = w.r.bottom }
+        else cols.push({ s: w.s, e: w.e, left: w.r.left, right: w.r.right, top: w.r.top, bottom: w.r.bottom })
+      }
+      for (const L of cols) {
+        let s = raw.slice(L.s, L.e)
+        if (!pre) s = s.replace(/\s+/g, ' ')
+        s = xform(s)
+        const x = L.right - pr.left - asc, y = L.top - pr.top
+        push(`<text transform="translate(${f(x)} ${f(y)}) rotate(90)" ${fa} ${fillAttr(col)}${pre ? ' xml:space="preserve"' : ''}>${esc(s)}</text>`, ctx)
+      }
+      return
+    }
     // group into lines by top
     const lines = []
     for (const w of words) {
@@ -332,9 +353,6 @@ window.__figmaExtract = async function () {
       if (L && Math.abs(w.r.top - L.top) < 1 && w.r.left >= L.right - 1) { L.e = w.e; L.right = w.r.right; L.ws.push(w) }
       else lines.push({ s: w.s, e: w.e, top: w.r.top, left: w.r.left, right: w.r.right, ws: [w] })
     }
-    const fontCss = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`
-    const asc = ascentOf(fontCss)
-    const fa = fontAttrs(cs)
     const deco = cs.textDecorationLine
     for (const L of lines) {
       let s = raw.slice(L.s, L.e)
